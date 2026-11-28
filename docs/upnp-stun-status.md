@@ -71,3 +71,16 @@ passed for all 24 UPnP formats and the Podman mock scenarios, together with
 Bash syntax and `git diff --check`. These checks do not confirm live router
 mappings; after installing a new firmware release, call
 `ubus call luci.upnp get_status` and check the LuCI list and lease details.
+
+## Recovery after a failed WAN-change probe (2026-11-28)
+
+A failed STUN probe on WAN address change disables forwarding. Previously a
+later successful probe in allow-filtered mode left that flag set, so mapping
+requests could still return UPnP error 501. The success path now clears the
+flag in allow-filtered mode. In strict mode it follows the latest NAT result.
+
+The complete STUN patch applied without fuzz to miniupnpd 2.3.11. A C check
+of the updated assignment passed all eight combinations of previous state,
+filtering result and allow-filtered setting. On a router, verify a failed
+probe followed by a successful probe after a WAN address change, then request
+a fresh mapping without restarting the daemon.
