@@ -92,3 +92,7 @@ bash "$(dirname "$0")/scripts/apply-upnp-patches.sh" || {
 	echo "::error::failed to apply UPnP patches"
 	exit 1
 }
+
+# Fail the build if upstream changes prevent the WAN queue patches from landing.
+sh "$(dirname "$0")/scripts/apply-pppoe-multiqueue.sh" || exit 1
+python3 "$(dirname "$0")/scripts/apply-qosify-patches.py" || exit 1

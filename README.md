@@ -26,7 +26,7 @@ The package selection is opinionated. The main deviations from a stock build:
 | Choice | Why |
 | --- | --- |
 | `unbound` + `odhcpd`, no dnsmasq at all | dnsmasq-full and every sub-option are deselected, and `odhcpd-ipv6only` is swapped for the full `odhcpd` so DHCPv4 still exists. unbound ships a supported odhcpd lease bridge, so LAN hostnames still resolve. Forwarding is fixed to a public resolver rather than recursing or following the ISP. |
-| `qosify` (cake) for shaping | Rate limits ship empty and the service ships disabled -- they are per-line and have to be measured on site. Structural parameters (diffserv4, NAT awareness, PPPoE overhead) are pre-set. |
+| `qosify` (cake) for shaping | Rate limits ship empty and the service ships disabled -- they are per-line and have to be measured on site. Multiqueue, diffserv4, NAT awareness and PPPoE overhead are pre-set; automatic ingress rate estimation is disabled. |
 | `dae` via the `daede` feed, with `luci-app-daede` | The feed is pinned ahead of `packages` in `feeds.conf.default` because both ship a package called `dae`, and only the `daede` copy returns `TC_ACT_PIPE` on WAN egress, which is what lets qosify's DSCP marking still run on the same `clsact`. |
 | `podman` plus the third-party `luci-app-podman` | The LuCI app is cloned into `package/`, not added as a feed. `files/usr/bin/podman-stack` adds the two things podman cannot schedule without systemd: `watchdog` (runs health probes and recovers eligible stopped containers) and `update` (rebuilds defined containers with rollback on failure). |
 | `miniupnpd-nftables` with NAT loopback | miniupnpd has no hairpin support. `after-installing-feed.sh` patches out the `iif` match on its DNAT rules and adds a guard, and `files/usr/share/nftables.d/` supplies the return-path SNAT. |
@@ -78,7 +78,7 @@ the upstream branch and dispatches a build when it moves; `lint.yml` runs
 | `config-6.18` | Kernel fragment. Copied into the *subtarget* directory and renamed to the source tree's actual kernel version -- it replaces upstream's subtarget config rather than layering onto it. |
 | `files/` | Copied into the image as-is: uci-defaults, sysctl, hotplug scripts, nftables snippets, `easyupdate.sh`, `podman-stack`. |
 | `before-installing-feed.sh` | Runs in the cloned tree before `feeds update`: edits `feeds.conf.default`. |
-| `after-installing-feed.sh` | Runs after `feeds install`: patches feed packages (luci-light theme dep, Go module cache path, miniupnpd NAT loopback and empty internal-client fallbacks for IPv4 mappings and IPv6 pinholes, image partition alignment) and clones `luci-app-podman`. |
+| `after-installing-feed.sh` | Runs after `feeds install`: patches packages and build settings, including PPPoE multiqueue, qosify, miniupnpd, the LuCI theme, and image partition alignment; clones `luci-app-podman`. |
 | `AGENTS.md` | Project guidance and links to detailed build and runtime notes under `docs/`. |
 
 Both feed scripts run with `openwrt/` as their working directory, so their paths

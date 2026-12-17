@@ -1,0 +1,102 @@
+--- a/pppd/plugins/pppoe/plugin.c	2026-12-17 07:26:08.625407294 +0000
++++ b/pppd/plugins/pppoe/plugin.c	2026-12-17 07:26:34.730424255 +0000
+@@ -388,6 +388,7 @@
+     /* Close socket */
+     close(fd);
+     if (r && doit) {
++        ppp_enable_multiqueue_for_channel(&pppoe_channel);
+ 	strlcpy(devnam, cmd, sizeof(devnam));
+ 	if (the_channel != &pppoe_channel) {
+ 
+--- a/pppd/pppd.h	2026-10-06 22:06:59.000000000 +0000
++++ b/pppd/pppd.h	2026-12-17 07:26:34.730251959 +0000
+@@ -253,6 +253,9 @@
+ 
+ extern struct channel *the_channel;
+ 
++/* Request automatic PPP interface queues for this channel. */
++void ppp_enable_multiqueue_for_channel(struct channel *channel);
++
+ 
+ /*
+  * Functions for string formatting and debugging
+--- a/pppd/sys-linux.c	2026-12-17 07:26:08.625280177 +0000
++++ b/pppd/sys-linux.c	2026-12-17 07:26:34.730932854 +0000
+@@ -876,6 +876,13 @@
+  * with specified req_ifname via rtnetlink. Interface name req_ifname must not
+  * be empty. Custom ppp unit id req_unit is ignored and kernel choose some free.
+  */
++static struct channel *multiqueue_channel;
++
++void ppp_enable_multiqueue_for_channel(struct channel *channel)
++{
++    multiqueue_channel = channel;
++}
++
+ static int make_ppp_unit_rtnetlink(unsigned vrf_ifindex)
+ {
+     struct {
+@@ -905,11 +912,26 @@
+                 } ifdata[1];
+             } ifid;
+         } ifli;
++        struct {
++            struct rtattr rta;
++            uint32_t count;
++        } txq, rxq;
+     } nlreq;
++    long online_cpus;
++    unsigned int queues = 1;
+     int resp;
+ 
++    /* rtnetlink permits at most 4096 queues per direction. */
++    if (multiqueue_channel && the_channel == multiqueue_channel) {
++        online_cpus = sysconf(_SC_NPROCESSORS_ONLN);
++        if (online_cpus > 1)
++            queues = online_cpus > 4096 ? 4096 : (unsigned int)online_cpus;
++        else if (online_cpus < 1)
++            warn("Couldn't determine online CPU count; using one PPP queue");
++    }
++
+     memset(&nlreq, 0, sizeof(nlreq));
+-    nlreq.nlh.nlmsg_len = sizeof(nlreq);
++    nlreq.nlh.nlmsg_len = offsetof(typeof(nlreq), txq);
+     nlreq.nlh.nlmsg_type = RTM_NEWLINK;
+     nlreq.nlh.nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_EXCL | NLM_F_CREATE;
+     nlreq.ifm.ifi_family = AF_UNSPEC;
+@@ -935,9 +957,32 @@
+      * See kernel function ppp_nl_newlink(), which may return -EBUSY to prevent
+      * possible deadlock in kernel and ask userspace to retry request again.
+      */
+-    do {
+-        resp = rtnetlink_msg("RTM_NEWLINK/NLM_F_CREATE", NULL, &nlreq, sizeof(nlreq), NULL, NULL, 0);
+-    } while (resp == -EBUSY);
++    for (;;) {
++        if (queues > 1) {
++            nlreq.txq.rta.rta_len = sizeof(nlreq.txq);
++            nlreq.txq.rta.rta_type = IFLA_NUM_TX_QUEUES;
++            nlreq.txq.count = queues;
++            nlreq.rxq.rta.rta_len = sizeof(nlreq.rxq);
++            nlreq.rxq.rta.rta_type = IFLA_NUM_RX_QUEUES;
++            nlreq.rxq.count = queues;
++            nlreq.nlh.nlmsg_len = sizeof(nlreq);
++        } else {
++            /* Omit both attributes for the original single-queue path. */
++            nlreq.nlh.nlmsg_len = offsetof(typeof(nlreq), txq);
++        }
++        do {
++            resp = rtnetlink_msg("RTM_NEWLINK/NLM_F_CREATE", NULL, &nlreq,
++                                nlreq.nlh.nlmsg_len, NULL, NULL, 0);
++        } while (resp == -EBUSY);
++        if (!resp || resp == -EEXIST || queues == 1)
++            break;
++        errno = resp < 0 ? -resp : EINVAL;
++        warn("Couldn't create PPP interface %s with %u queues: %m; retrying with fewer queues",
++             req_ifname, queues);
++        queues /= 2;
++    }
++    if (!resp && multiqueue_channel && the_channel == multiqueue_channel)
++        info("Created PPP interface %s with %u TX and RX queues", req_ifname, queues);
+ 
+     if (resp) {
+         /*

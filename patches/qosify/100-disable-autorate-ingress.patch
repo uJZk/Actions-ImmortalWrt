@@ -1,0 +1,92 @@
+diff --git a/interface.c b/interface.c
+index 9a6a968..f3198de 100644
+--- a/interface.c
++++ b/interface.c
+@@ -13,6 +13,7 @@
+ #include <unistd.h>
+ #include <errno.h>
+ #include <glob.h>
++#include <string.h>
+ 
+ #include <netlink/msg.h>
+ #include <netlink/attr.h>
+@@ -47,7 +48,6 @@ struct qosify_iface_config {
+ 	bool egress;
+ 	bool nat;
+ 	bool host_isolate;
+-	bool autorate_ingress;
+ 	bool multiqueue;
+ 
+ 	const char *bandwidth_up;
+@@ -78,7 +78,6 @@ enum {
+ 	IFACE_ATTR_MODE,
+ 	IFACE_ATTR_NAT,
+ 	IFACE_ATTR_HOST_ISOLATE,
+-	IFACE_ATTR_AUTORATE_IN,
+ 	IFACE_ATTR_INGRESS_OPTS,
+ 	IFACE_ATTR_EGRESS_OPTS,
+ 	IFACE_ATTR_OPTS,
+@@ -102,7 +101,6 @@ iface_config_parse(struct blob_attr *attr, struct blob_attr **tb)
+ 		[IFACE_ATTR_MODE] = { "mode", BLOBMSG_TYPE_STRING },
+ 		[IFACE_ATTR_NAT] = { "nat", BLOBMSG_TYPE_BOOL },
+ 		[IFACE_ATTR_HOST_ISOLATE] = { "host_isolate", BLOBMSG_TYPE_BOOL },
+-		[IFACE_ATTR_AUTORATE_IN] = { "autorate_ingress", BLOBMSG_TYPE_BOOL },
+ 		[IFACE_ATTR_INGRESS_OPTS] = { "ingress_options", BLOBMSG_TYPE_STRING },
+ 		[IFACE_ATTR_EGRESS_OPTS] = { "egress_options", BLOBMSG_TYPE_STRING },
+ 		[IFACE_ATTR_OPTS] = { "options", BLOBMSG_TYPE_STRING },
+@@ -168,7 +166,6 @@ iface_config_set(struct qosify_iface *iface, struct blob_attr *attr)
+ 	cfg->ingress = true;
+ 	cfg->egress = true;
+ 	cfg->host_isolate = true;
+-	cfg->autorate_ingress = false;
+ 	cfg->nat = !iface->device;
+ 	cfg->multiqueue = false;
+ 
+@@ -192,8 +189,6 @@ iface_config_set(struct qosify_iface *iface, struct blob_attr *attr)
+ 		cfg->nat = blobmsg_get_bool(cur);
+ 	if ((cur = tb[IFACE_ATTR_HOST_ISOLATE]) != NULL)
+ 		cfg->host_isolate = blobmsg_get_bool(cur);
+-	if ((cur = tb[IFACE_ATTR_AUTORATE_IN]) != NULL)
+-		cfg->autorate_ingress = blobmsg_get_bool(cur);
+ 	if ((cur = tb[IFACE_ATTR_MULTIQUEUE]) != NULL)
+ 		cfg->multiqueue = blobmsg_get_bool(cur);
+ }
+@@ -349,6 +344,21 @@ interface_queues(const char *ifname, const char *type)
+ 	return queues;
+ }
+ 
++/* Ignore this tc option regardless of which configuration field supplied it. */
++static void
++filter_autorate_option(char *cmd)
++{
++	const char word[] = "autorate-ingress";
++	char *p = cmd;
++
++	while ((p = strstr(p, word)) != NULL) {
++		if ((p == cmd || p[-1] == ' ') &&
++		    (p[sizeof(word) - 1] == '\0' || p[sizeof(word) - 1] == ' '))
++			memset(p, ' ', sizeof(word) - 1);
++		p += sizeof(word) - 1;
++	}
++}
++
+ static int
+ cmd_add_qdisc(struct qosify_iface *iface, const char *ifname, bool egress, bool eth)
+ {
+@@ -371,8 +381,6 @@ cmd_add_qdisc(struct qosify_iface *iface, const char *ifname, bool egress, bool
+ 		APPEND(buf, ofs, " bandwidth %s", bw);
+ 
+ 	APPEND(buf, ofs, " %s %sgress", cfg->mode, egress ? "e" : "in");
+-	if (!egress && cfg->autorate_ingress)
+-		APPEND(buf, ofs, " autorate-ingress");
+ 
+ 	if (cfg->host_isolate)
+ 		APPEND(buf, ofs, " %snat dual-%shost",
+@@ -385,6 +393,7 @@ cmd_add_qdisc(struct qosify_iface *iface, const char *ifname, bool egress, bool
+ 	       cfg->common_opts ? cfg->common_opts : "",
+ 	       dir_opts ? dir_opts : "");
+ 
++	filter_autorate_option(buf);
+ 	return qosify_run_cmd(buf, false);
+ }
+ 

@@ -222,6 +222,14 @@ These constraints can fail silently; check them when changing the image or route
   It also accepts `ip protocol` and `meta l4proto` protocol expressions.
   Feed anchor drift fails the build instead of silently shipping the old parser.
 
+- **PPPoE and qosify multiqueue are built together.** The PPP package creates named
+  PPPoE devices with up to the online CPU count in each direction, falling back to fewer
+  queues if creation fails. qosify uses the PPP receive queue count for its ingress IFB.
+  This permits `cake_mq` in both directions but does not guarantee that traffic spreads
+  evenly or that PPP's shared processing locks cease to be a bottleneck. Automatic ingress
+  rate estimation is disabled because `cake_mq` rejects it. The patch must be carried by
+  subsequent firmware builds; replacing the PPP package with an unpatched package loses it.
+
 - **qosify silently ignores `overhead` unless `overhead_type` is `manual`.** Its init
   script reads the byte count only inside the `manual` branch of the `overhead_type` case;
   every named encapsulation (`ethernet`, `docsis`, `pppoe-ptm`, ...) just forwards that

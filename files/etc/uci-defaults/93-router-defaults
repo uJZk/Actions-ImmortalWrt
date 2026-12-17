@@ -55,6 +55,15 @@ set_if_unset network.globals.steering_flows '16384'
 # where skb->len is already the IP length, so those 8 bytes are counted nowhere
 # else and shaping at 38 keeps overshooting, moving the queue back to the
 # upstream side. Hence the proto probe instead of a constant.
+# Remove obsolete keys from all sections, including anonymous device sections.
+# The daemon also ignores the option if it is added again after this migration.
+(
+	. /lib/functions.sh
+	config_load qosify
+	remove_autorate() { uci -q delete "qosify.$1.autorate_ingress" || :; }
+	config_foreach remove_autorate interface
+	config_foreach remove_autorate device
+)
 qos_oh=38
 [ "$(uci -q get network.wan.proto)" = pppoe ] && qos_oh=46
 if [ -n "$(uci -q get qosify.wan)" ]; then
@@ -65,7 +74,7 @@ if [ -n "$(uci -q get qosify.wan)" ]; then
 	set_if_unset qosify.wan.mode 'diffserv4'
 	set_if_unset qosify.wan.nat '1'
 	set_if_unset qosify.wan.host_isolate '1'
-	set_if_unset qosify.wan.autorate_ingress '0'
+	set_if_unset qosify.wan.multiqueue '1'
 fi
 
 uci commit firewall
