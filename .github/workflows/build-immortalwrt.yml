@@ -73,7 +73,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.client_payload.branch || inputs.branch || 'default' }}
+  group: ${{ github.workflow }}-${{ github.event.client_payload.branch || github.event.client_payload.inputs.branch || inputs.branch || 'default' }}
   cancel-in-progress: false
 
 env:
@@ -104,7 +104,8 @@ jobs:
     # repository_dispatch leaves the inputs context empty and workflow_dispatch
     # leaves client_payload empty. A GitHub expression cannot merge them: its ||
     # treats a boolean false as unset and falls through to the default. So the
-    # merge happens in shell.
+    # merge happens in shell. Retries nest their inputs to stay within GitHub's
+    # 10 top-level client_payload property limit; flat payloads remain supported.
     - name: Set default inputs
       env:
         INPUT_SSH: ${{ inputs.ssh }}
@@ -120,34 +121,46 @@ jobs:
         INPUT_BINDIR: ${{ inputs.bindir }}
         INPUT_ATTEMPT: ${{ inputs.attempt }}
         PAYLOAD_SSH: ${{ github.event.client_payload.ssh }}
+        RETRY_SSH: ${{ github.event.client_payload.inputs.ssh }}
         PAYLOAD_NOCACHE: ${{ github.event.client_payload.nocache }}
+        RETRY_NOCACHE: ${{ github.event.client_payload.inputs.nocache }}
         PAYLOAD_REPO: ${{ github.event.client_payload.repo }}
+        RETRY_REPO: ${{ github.event.client_payload.inputs.repo }}
         PAYLOAD_BRANCH: ${{ github.event.client_payload.branch }}
+        RETRY_BRANCH: ${{ github.event.client_payload.inputs.branch }}
         PAYLOAD_NAME: ${{ github.event.client_payload.name }}
+        RETRY_NAME: ${{ github.event.client_payload.inputs.name }}
         PAYLOAD_FEEDS_CONF: ${{ github.event.client_payload.feeds_conf }}
+        RETRY_FEEDS_CONF: ${{ github.event.client_payload.inputs.feeds_conf }}
         PAYLOAD_CONFIG: ${{ github.event.client_payload.config }}
+        RETRY_CONFIG: ${{ github.event.client_payload.inputs.config }}
         PAYLOAD_KERNEL_CONFIG: ${{ github.event.client_payload.kernel_config }}
+        RETRY_KERNEL_CONFIG: ${{ github.event.client_payload.inputs.kernel_config }}
         PAYLOAD_ARTIFACT: ${{ github.event.client_payload.artifact }}
+        RETRY_ARTIFACT: ${{ github.event.client_payload.inputs.artifact }}
         PAYLOAD_RELEASE: ${{ github.event.client_payload.release }}
+        RETRY_RELEASE: ${{ github.event.client_payload.inputs.release }}
         PAYLOAD_BINDIR: ${{ github.event.client_payload.bindir }}
+        RETRY_BINDIR: ${{ github.event.client_payload.inputs.bindir }}
         PAYLOAD_ATTEMPT: ${{ github.event.client_payload.attempt }}
+        RETRY_ATTEMPT: ${{ github.event.client_payload.inputs.attempt }}
       run: |
         # Strip newlines: one embedded in client_payload would inject extra
         # variables into $GITHUB_ENV.
         san() { printf '%s' "$1" | tr -d '\r\n'; }
         {
-          echo "SSH=$(san "${PAYLOAD_SSH:-${INPUT_SSH:-false}}")"
-          echo "NOCACHE=$(san "${PAYLOAD_NOCACHE:-${INPUT_NOCACHE:-false}}")"
-          echo "REPO_URL=$(san "${PAYLOAD_REPO:-${INPUT_REPO:-https://github.com/immortalwrt/immortalwrt}}")"
-          echo "REPO_BRANCH=$(san "${PAYLOAD_BRANCH:-${INPUT_BRANCH:-master}}")"
-          echo "FIRMWARE_NAME=$(san "${PAYLOAD_NAME:-${INPUT_NAME:-ImmortalWrt}}")"
-          echo "FEEDS_CONF=$(san "${PAYLOAD_FEEDS_CONF:-${INPUT_FEEDS_CONF:-feeds.conf.default}}")"
-          echo "BUILD_CONFIG=$(san "${PAYLOAD_CONFIG:-${INPUT_CONFIG:-.config}}")"
-          echo "KERNEL_CONFIG=$(san "${PAYLOAD_KERNEL_CONFIG:-${INPUT_KERNEL_CONFIG:-config-6.18}}")"
-          echo "ARTIFACT=$(san "${PAYLOAD_ARTIFACT:-${INPUT_ARTIFACT:-true}}")"
-          echo "DO_RELEASE=$(san "${PAYLOAD_RELEASE:-${INPUT_RELEASE:-false}}")"
-          echo "KEEP_BINDIR=$(san "${PAYLOAD_BINDIR:-${INPUT_BINDIR:-false}}")"
-          echo "ATTEMPT=$(san "${PAYLOAD_ATTEMPT:-${INPUT_ATTEMPT:-1}}")"
+          echo "SSH=$(san "${PAYLOAD_SSH:-${RETRY_SSH:-${INPUT_SSH:-false}}}")"
+          echo "NOCACHE=$(san "${PAYLOAD_NOCACHE:-${RETRY_NOCACHE:-${INPUT_NOCACHE:-false}}}")"
+          echo "REPO_URL=$(san "${PAYLOAD_REPO:-${RETRY_REPO:-${INPUT_REPO:-https://github.com/immortalwrt/immortalwrt}}}")"
+          echo "REPO_BRANCH=$(san "${PAYLOAD_BRANCH:-${RETRY_BRANCH:-${INPUT_BRANCH:-master}}}")"
+          echo "FIRMWARE_NAME=$(san "${PAYLOAD_NAME:-${RETRY_NAME:-${INPUT_NAME:-ImmortalWrt}}}")"
+          echo "FEEDS_CONF=$(san "${PAYLOAD_FEEDS_CONF:-${RETRY_FEEDS_CONF:-${INPUT_FEEDS_CONF:-feeds.conf.default}}}")"
+          echo "BUILD_CONFIG=$(san "${PAYLOAD_CONFIG:-${RETRY_CONFIG:-${INPUT_CONFIG:-.config}}}")"
+          echo "KERNEL_CONFIG=$(san "${PAYLOAD_KERNEL_CONFIG:-${RETRY_KERNEL_CONFIG:-${INPUT_KERNEL_CONFIG:-config-6.18}}}")"
+          echo "ARTIFACT=$(san "${PAYLOAD_ARTIFACT:-${RETRY_ARTIFACT:-${INPUT_ARTIFACT:-true}}}")"
+          echo "DO_RELEASE=$(san "${PAYLOAD_RELEASE:-${RETRY_RELEASE:-${INPUT_RELEASE:-false}}}")"
+          echo "KEEP_BINDIR=$(san "${PAYLOAD_BINDIR:-${RETRY_BINDIR:-${INPUT_BINDIR:-false}}}")"
+          echo "ATTEMPT=$(san "${PAYLOAD_ATTEMPT:-${RETRY_ATTEMPT:-${INPUT_ATTEMPT:-1}}}")"
         } >> "$GITHUB_ENV"
 
     - name: Initialization environment
@@ -202,18 +215,20 @@ jobs:
         event-type: Retry on AMD
         client-payload: |
           {
-            "attempt": "${{ steps.cpu.outputs.next }}",
-            "ssh": "${{ env.SSH }}",
-            "nocache": "${{ env.NOCACHE }}",
-            "repo": "${{ env.REPO_URL }}",
-            "branch": "${{ env.REPO_BRANCH }}",
-            "name": "${{ env.FIRMWARE_NAME }}",
-            "feeds_conf": "${{ env.FEEDS_CONF }}",
-            "config": "${{ env.BUILD_CONFIG }}",
-            "kernel_config": "${{ env.KERNEL_CONFIG }}",
-            "artifact": "${{ env.ARTIFACT }}",
-            "release": "${{ env.DO_RELEASE }}",
-            "bindir": "${{ env.KEEP_BINDIR }}"
+            "inputs": {
+              "attempt": ${{ toJSON(steps.cpu.outputs.next) }},
+              "ssh": ${{ toJSON(env.SSH) }},
+              "nocache": ${{ toJSON(env.NOCACHE) }},
+              "repo": ${{ toJSON(env.REPO_URL) }},
+              "branch": ${{ toJSON(env.REPO_BRANCH) }},
+              "name": ${{ toJSON(env.FIRMWARE_NAME) }},
+              "feeds_conf": ${{ toJSON(env.FEEDS_CONF) }},
+              "config": ${{ toJSON(env.BUILD_CONFIG) }},
+              "kernel_config": ${{ toJSON(env.KERNEL_CONFIG) }},
+              "artifact": ${{ toJSON(env.ARTIFACT) }},
+              "release": ${{ toJSON(env.DO_RELEASE) }},
+              "bindir": ${{ toJSON(env.KEEP_BINDIR) }}
+            }
           }
 
     - name: Cancel this run
