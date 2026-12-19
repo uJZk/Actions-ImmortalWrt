@@ -19,13 +19,14 @@ These constraints can fail silently; check them when changing the image or route
   and compares them as strings -- correct only because `%Y%m%d%H%M` is zero-padded and
   monotonic. Changing that `date` format breaks OTA on every router already in the field.
 
-- **Image format is coupled to the OTA updater.** `.config` builds EFI + EROFS plus a
-  rootfs tarball; SquashFS, ext4, and BIOS GRUB are off. `easyupdate.sh` picks
-  `combined-efi.img.gz` vs `combined.img.gz` by probing `/sys/firmware/efi/` against the
-  release's asset list, derives the filename from the URL basename, reverse-parses
-  `DISTRIB_GITHUB` by fixed field index for the API URL, and fetches `sha256sums` by
-  substituting that basename in place. Enabling BIOS images or another rootfs changes asset
-  names and silently breaks OTA.
+- **Image format and variant are coupled to the OTA updater.** `.config` builds
+  EFI + EROFS; standalone rootfs archives, SquashFS, ext4 and BIOS GRUB are off.
+  The image embeds `DISTRIB_VARIANT`, and `easyupdate.sh` requires exactly one
+  release asset named `immortalwrt-<variant>-combined-efi.img.gz`, checks its
+  checksum, and rejects an unknown or mismatched variant. Release tags retain
+  the timestamp contract above. Legacy updaters select the first EFI image, so
+  dual-variant releases remain prereleases until all devices are manually
+  migrated; never publish one as latest while an old updater is active.
 
 - **Scripts under `files/` may only use busybox applets this `.config` enables.** OpenWrt's
   busybox is a trimmed build and `BUSYBOX_CONFIG_<APPLET>` defaults to the

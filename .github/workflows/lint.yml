@@ -4,6 +4,9 @@ on:
   push:
     paths:
       - '.github/workflows/**'
+      - '.config'
+      - 'config-6.18'
+      - 'configs/**'
       - '**.sh'
       - 'files/etc/hotplug.d/net/20-rps-xps'
       - 'files/etc/hotplug.d/iface/20-rps-xps'
@@ -17,10 +20,13 @@ on:
       - 'patches/*stun*'
       - 'patches/*nat-loopback*'
       - 'patches/600-pppoe-auto-multiqueue.patch'
-      - 'patches/qosify/**'
+      - 'patches/100-qosify-disable-autorate-ingress.patch'
   pull_request:
     paths:
       - '.github/workflows/**'
+      - '.config'
+      - 'config-6.18'
+      - 'configs/**'
       - '**.sh'
       - 'files/etc/hotplug.d/net/20-rps-xps'
       - 'files/etc/hotplug.d/iface/20-rps-xps'
@@ -34,7 +40,7 @@ on:
       - 'patches/*stun*'
       - 'patches/*nat-loopback*'
       - 'patches/600-pppoe-auto-multiqueue.patch'
-      - 'patches/qosify/**'
+      - 'patches/100-qosify-disable-autorate-ingress.patch'
   workflow_dispatch:
 
 jobs:
@@ -78,6 +84,18 @@ jobs:
 
     - name: Test qosify configuration migration
       run: python3 tests/test_qosify_migration.py
+
+    - name: Test firmware variant selection
+      run: python3 tests/test_easyupdate_variants.py
+
+    - name: Test firmware release assembly
+      run: python3 tests/test_build_variants.py
+
+    - name: Test build cache isolation
+      run: python3 tests/test_build_cache.py
+
+    - name: Test build target selection
+      run: python3 tests/test_build_target_selection.py
 
     - name: shellcheck
       run: shellcheck -S warning before-installing-feed.sh after-installing-feed.sh scripts/apply-upnp-patches.sh scripts/apply-pppoe-multiqueue.sh files/usr/bin/easyupdate.sh files/etc/hotplug.d/net/20-rps-xps files/etc/hotplug.d/iface/20-rps-xps files/usr/libexec/arm-xps-flowlimit files/etc/uci-defaults/90-luci-theme files/etc/uci-defaults/91-unbound-odhcpd files/etc/uci-defaults/92-flowtable-no-wandev files/etc/uci-defaults/93-router-defaults files/etc/uci-defaults/94-unbound-private-tld files/etc/uci-defaults/95-apk-mirror files/usr/bin/podman-stack

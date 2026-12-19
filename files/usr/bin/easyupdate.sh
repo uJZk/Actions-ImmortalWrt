@@ -146,6 +146,28 @@ function srcPrefix() {
 	fi
 }
 
+function getVariant() {
+	local variant
+	variant=$(sed -n "s/^DISTRIB_VARIANT='\([^']*\)'$/\1/p" /etc/openwrt_release)
+	case "$variant" in
+		intel-x86-64-v2|intel-x86-64-v4) printf '%s\n' "$variant" ;;
+		*) writeLog 'Missing or unsupported firmware variant; refusing update(固件变体缺失或不受支持，拒绝更新)' >&2; return 1 ;;
+	esac
+}
+
+# Require exactly one asset with the complete expected basename.
+function selectFirmwareUrl() {
+	local expected="$1" candidate selected='' count=0
+	while IFS= read -r candidate; do
+		if [ "${candidate##*/}" = "$expected" ]; then
+			selected="$candidate"
+			count=$((count + 1))
+		fi
+	done
+	[ "$count" -eq 1 ] || return 1
+	printf '%s\n' "$selected"
+}
+
 # The image loop below walks the sources again: the two fetches fail
 # independently.
 function fetchSums() {
@@ -165,7 +187,8 @@ function fetchSums() {
 function downCloudVer() {
 	checkEnv
 	fetchRelease || return 1
-	local suffix url size need avail src prefix
+	local suffix url size need avail src prefix variant expected
+	variant=$(getVariant) || return 1
 
 	writeLog 'Check whether EFI firmware is available(判断是否EFI固件)'
 	if [ -d "/sys/firmware/efi/" ]; then
@@ -176,11 +199,11 @@ function downCloudVer() {
 	writeLog "Whether EFI firmware is available(是否EFI固件):$suffix"
 
 	writeLog 'Get the cloud firmware link(获取云端固件链接)'
-	url=$(jsonfilter -i "$REL_JSON" -e '@.assets[*].browser_download_url' | grep -F -- "$suffix" | head -n1)
-	if [ -z "$url" ]; then
-		writeLog "No matching asset in the release(release里没有匹配的固件):$suffix"
+	expected="immortalwrt-${variant}-${suffix}"
+	url=$(jsonfilter -i "$REL_JSON" -e '@.assets[*].browser_download_url' | selectFirmwareUrl "$expected") || {
+		writeLog "Expected exactly one matching firmware(固件不存在或不唯一):$expected"
 		return 1
-	fi
+	}
 	writeLog "Cloud firmware link(云端固件链接):$url"
 
 	# Basename, not a fixed path index -- the download URL depth is not a
@@ -270,7 +293,12 @@ function flashFirmware() {
 		writeLog 'Please specify the file name(请指定文件名)'
 		return 1
 	fi
-	local target="${file##*/}"
+	local target="${file##*/}" variant
+	variant=$(getVariant) || return 1
+	case "$target" in
+		"immortalwrt-${variant}-combined-efi.img.gz"|"immortalwrt-${variant}-combined.img.gz") ;;
+		*) writeLog "Firmware does not match installed variant(固件与设备变体不匹配):$target"; return 1 ;;
+	esac
 	if [ ! -f "/tmp/$target" ]; then
 		writeLog "Firmware not found(找不到固件):/tmp/$target"
 		return 1

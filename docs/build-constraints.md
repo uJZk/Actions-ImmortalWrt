@@ -37,16 +37,18 @@ These constraints can fail silently; check them when changing the build recipe.
   moves between releases, so host toolchain cache keys include the actual OS,
   libc, libstdc++ and compiler package versions.
 
-- **VHDX images require host `qemu-img`.** The slim job container installs
-  `qemu-utils` and checks `qemu-img` before building; the target firmware's
-  optional `CONFIG_PACKAGE_qemu-img` is unrelated. Without the host tool,
-  image generation fails after compilation.
+- **VHDX, VMDK, VDI and QCOW2 images require host `qemu-img`.** The default `.config`
+  disables them. After checkout, the workflow installs `qemu-utils` and checks
+  `qemu-img` only when the selected build config enables one of those formats;
+  the target firmware's optional `CONFIG_PACKAGE_qemu-img` is unrelated.
 
-- **"Build host tools" is gated on the toolchain cache *missing*, and has to be.** "Skip
-  toolchain rebuild" strips the tools stamp *dependencies* out of the top-level `Makefile`,
-  which stops `make world` rebuilding them but does nothing about a target named on the
-  command line -- and that step runs `make tools/install`, so unconditional it would rebuild
-  every host tool on a cache hit. On a genuine miss the rebuild is total, because
+- **"Build host tools" is skipped only for a usable toolchain cache.** "Skip toolchain
+  rebuild" checks for host autoconf and a target compiler before stripping tools stamp
+  *dependencies* out of the top-level `Makefile`. An incomplete restore is removed and
+  rebuilt. A bad exact cache remains immutable, so delete it or use `nocache=true` to
+  avoid repeatedly restoring it. Running `make tools/install` on a usable hit would rebuild every host tool,
+  because stripping the dependencies does not affect a target named directly on the
+  command line. On a genuine miss the rebuild is total, because
   `HOST_STAMP_INSTALLED` is in the cached `staging_dir/host/stamp/` while the
   `.prepared`/`.configured`/`.built` it depends on are in the uncached
   `build_dir/host/<pkg>-<ver>/` -- which is why a `restore-keys` fallback on `staging_dir`
@@ -100,6 +102,12 @@ These constraints can fail silently; check them when changing the build recipe.
   later run. `after-installing-feed.sh` repoints it at `$(BUILD_DIR_BASE)/go-mod-cache`,
   alongside the equally regenerable `$(TMP_DIR)/go-build`, and warns if that line no longer
   matches.
+  The two CPU variants restore one shared source cache; only the selected cache writer
+  saves it after download (v2 when selected, otherwise v4), avoiding competing saves.
+  The key changes weekly so immutable caches pick up newer
+  sources without duplicating both variants. A cold concurrent run still downloads
+  separately on each runner. `nocache=true` disables fallback and includes both run ID
+  and attempt, so a rerun cannot restore the previous clean build's cache.
 
 - **The whole `openwrt` checkout is a symlink into `/mnt`, not just
   `dl`/`staging_dir`/`build_dir`.** "Clone source code" creates `$BUILD_ROOT`
@@ -108,16 +116,17 @@ These constraints can fail silently; check them when changing the build recipe.
   `/mnt` is a bind-mounted volume declared at the *job* level (`volumes: [/mnt:/mnt]`) --
   a step-level mount would not work.
 
-- **The build job tries to bounce itself onto an AMD runner, and self-cancels to do it.**
-  After "Set default inputs" it reads `vendor_id` from `/proc/cpuinfo`; on a
-  non-`AuthenticAMD` runner it re-dispatches itself as `Retry on AMD` with `attempt+1`
-  (forwarding every resolved input through the `client_payload`), cancels the current run
-  via the REST API, and exits non-zero. It gives up after 5 attempts, so one dispatch can
-  leave up to four cancelled runs behind -- expected output, not failures to debug. The
-  loop needs `permissions: actions: write` on the job and `Retry on AMD` in the
-  `repository_dispatch` type filter; drop either and a non-AMD runner becomes a hard stop.
-  Any new input must also be added to that `client_payload`, or it silently reverts to its
-  default on every retry.
+- **Both CPU variants must use the same source revision.** The preparation job
+  resolves the upstream branch once and the matrix jobs fetch that commit. Each
+  generates its own target optimization from the common `.config`; toolchain
+  and ccache keys include the variant. Publishing waits for both builds and compares feed
+  revisions and the separately cloned luci-app-podman commit. The old AMD runner
+  redispatch loop was removed because it cancelled entire matrix runs.
+
+- **The standalone x86 rootfs image is not an input to the combined image.**
+  `after-installing-feed.sh` removes its two output rules with exact-match guards;
+  the EROFS staging rootfs still exists and is used to create the EFI image.
+  The standalone tarball and virtual disk formats are disabled in `.config`.
 
 - **`after-installing-feed.sh` hardcodes `x86`, and its alignment `sed` is deliberately
   fragile.** That `sed` rewrites `target/linux/x86/image/Makefile` by literal path, unlike

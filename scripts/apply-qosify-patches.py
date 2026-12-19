@@ -63,7 +63,7 @@ def main():
     js.write_text(marker + text)
     target = package / 'patches/100-disable-autorate-ingress.patch'
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(REPO / 'patches/qosify/100-disable-autorate-ingress.patch', target)
+    shutil.copyfile(REPO / 'patches/100-qosify-disable-autorate-ingress.patch', target)
 
 
 if __name__ == '__main__':

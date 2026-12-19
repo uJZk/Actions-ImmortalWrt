@@ -12,7 +12,7 @@ name: Build ImmortalWrt
 
 on:
   repository_dispatch:
-    types: [Source Code Update, Retry on AMD]
+    types: [Source Code Update]
   workflow_dispatch:
     inputs:
       ssh:
@@ -24,6 +24,16 @@ on:
         description: 'Clean Building Cache'
         required: false
         default: false
+        type: boolean
+      build_goldmont-plus:
+        description: 'Build Goldmont Plus x86-64-v2 (J4125)'
+        required: false
+        default: true
+        type: boolean
+      build_tigerlake:
+        description: 'Build Tiger Lake x86-64-v4 (i5-1135G7)'
+        required: false
+        default: true
         type: boolean
       repo:
         description: 'Repo URL'
@@ -64,10 +74,6 @@ on:
         required: false
         default: false
         type: boolean
-      attempt:
-        description: 'Attempt number (auto-incremented by the AMD runner retry; leave empty on manual dispatch)'
-        required: false
-        default: '1'
 
 permissions:
   contents: read
@@ -87,12 +93,92 @@ env:
   BUILD_ROOT: /mnt/openwrt
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      repo: ${{ steps.source.outputs.repo }}
+      branch: ${{ steps.source.outputs.branch }}
+      revision: ${{ steps.source.outputs.revision }}
+      build_time: ${{ steps.source.outputs.build_time }}
+      build_number: ${{ steps.source.outputs.build_number }}
+      publish: ${{ steps.source.outputs.publish }}
+      matrix: ${{ steps.source.outputs.matrix }}
+      cache_writer: ${{ steps.source.outputs.cache_writer }}
+    steps:
+    - name: Resolve one source revision for both variants
+      id: source
+      env:
+        INPUT_REPO: ${{ inputs.repo }}
+        PAYLOAD_REPO: ${{ github.event.client_payload.repo }}
+        RETRY_REPO: ${{ github.event.client_payload.inputs.repo }}
+        INPUT_BRANCH: ${{ inputs.branch }}
+        PAYLOAD_BRANCH: ${{ github.event.client_payload.branch }}
+        RETRY_BRANCH: ${{ github.event.client_payload.inputs.branch }}
+        INPUT_RELEASE: ${{ inputs.release }}
+        PAYLOAD_RELEASE: ${{ github.event.client_payload.release }}
+        RETRY_RELEASE: ${{ github.event.client_payload.inputs.release }}
+        INPUT_GOLDMONT_PLUS: ${{ inputs['build_goldmont-plus'] }}
+        PAYLOAD_GOLDMONT_PLUS: ${{ github.event.client_payload['build_goldmont-plus'] }}
+        NESTED_GOLDMONT_PLUS: ${{ github.event.client_payload.inputs['build_goldmont-plus'] }}
+        INPUT_TIGERLAKE: ${{ inputs.build_tigerlake }}
+        PAYLOAD_TIGERLAKE: ${{ github.event.client_payload.build_tigerlake }}
+        NESTED_TIGERLAKE: ${{ github.event.client_payload.inputs.build_tigerlake }}
+      run: |
+        publish="${PAYLOAD_RELEASE:-${RETRY_RELEASE:-${INPUT_RELEASE:-false}}}"
+        goldmont_plus="${PAYLOAD_GOLDMONT_PLUS:-${NESTED_GOLDMONT_PLUS:-${INPUT_GOLDMONT_PLUS:-true}}}"
+        tigerlake="${PAYLOAD_TIGERLAKE:-${NESTED_TIGERLAKE:-${INPUT_TIGERLAKE:-true}}}"
+        case "$publish" in true|false) ;; *) echo '::error::release must be true or false'; exit 1 ;; esac
+        case "$goldmont_plus,$tigerlake" in
+          true,true)
+            matrix='{"include":[{"variant":"intel-x86-64-v2","artifact_prefix":"firmware-intel-x86-64-v2"},{"variant":"intel-x86-64-v4","artifact_prefix":"ImmortalWrt_tigerlake-x86-64"}]}'
+            cache_writer=intel-x86-64-v2 ;;
+          true,false)
+            matrix='{"include":[{"variant":"intel-x86-64-v2","artifact_prefix":"firmware-intel-x86-64-v2"}]}'
+            cache_writer=intel-x86-64-v2 ;;
+          false,true)
+            matrix='{"include":[{"variant":"intel-x86-64-v4","artifact_prefix":"ImmortalWrt_tigerlake-x86-64"}]}'
+            cache_writer=intel-x86-64-v4 ;;
+          false,false) echo '::error::select at least one firmware target'; exit 1 ;;
+          *) echo '::error::build_goldmont-plus and build_tigerlake must be true or false'; exit 1 ;;
+        esac
+        if [ "$publish" = true ] && { [ "$goldmont_plus" != true ] || [ "$tigerlake" != true ]; }; then
+          echo '::error::release requires both targets; disable release to build a single target'
+          exit 1
+        fi
+        repo="${PAYLOAD_REPO:-${RETRY_REPO:-${INPUT_REPO:-https://github.com/immortalwrt/immortalwrt}}}"
+        branch="${PAYLOAD_BRANCH:-${RETRY_BRANCH:-${INPUT_BRANCH:-master}}}"
+        case "$repo$branch" in
+          *$'\n'*|*$'\r'*) echo '::error::newlines are not allowed in the source repository or branch'; exit 1 ;;
+        esac
+        if [ "$branch" = latest ]; then
+          branch=$(git ls-remote --heads "$repo" 'openwrt-*' | sed 's#.*refs/heads/##' | grep -E '^openwrt-[0-9]{2}\.[0-9]{2}$' | sort -V | tail -n1)
+        fi
+        [ -n "$branch" ] || { echo '::error::cannot resolve source branch'; exit 1; }
+        revision=$(git ls-remote --heads "$repo" "refs/heads/$branch" | awk 'NR == 1 {print $1}')
+        [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::cannot resolve source revision'; exit 1; }
+        {
+          printf 'repo=%s\nbranch=%s\nrevision=%s\n' "$repo" "$branch" "$revision"
+          printf 'build_time=%s\nbuild_number=%s\n' "$(date -u +%Y%m%d%H%M)" "${GITHUB_SHA:0:7}"
+          printf 'publish=%s\n' "$publish"
+          printf 'matrix=%s\ncache_writer=%s\n' "$matrix" "$cache_writer"
+        } >> "$GITHUB_OUTPUT"
+
   build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    env:
+      BUILD_VARIANT: ${{ matrix.variant }}
+      PINNED_SOURCE_REV: ${{ needs.prepare.outputs.revision }}
+      PINNED_SOURCE_REPO: ${{ needs.prepare.outputs.repo }}
+      BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
+      BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+      CACHE_WRITER: ${{ needs.prepare.outputs.cache_writer }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     permissions:
-      contents: write          # required by softprops/action-gh-release
-      actions: write           # cancel this run and re-dispatch when not on AMD
+      contents: read
     container:
       # The prebuilt LLVM-BPF requires at least glibc 2.36; the old
       # buildworker image has an older runtime and cannot execute it.
@@ -104,8 +190,8 @@ jobs:
     # repository_dispatch leaves the inputs context empty and workflow_dispatch
     # leaves client_payload empty. A GitHub expression cannot merge them: its ||
     # treats a boolean false as unset and falls through to the default. So the
-    # merge happens in shell. Retries nest their inputs to stay within GitHub's
-    # 10 top-level client_payload property limit; flat payloads remain supported.
+    # merge happens in shell. Both flat payloads and nested input payloads are
+    # supported for compatibility with existing dispatch callers.
     - name: Set default inputs
       env:
         INPUT_SSH: ${{ inputs.ssh }}
@@ -119,7 +205,6 @@ jobs:
         INPUT_ARTIFACT: ${{ inputs.artifact }}
         INPUT_RELEASE: ${{ inputs.release }}
         INPUT_BINDIR: ${{ inputs.bindir }}
-        INPUT_ATTEMPT: ${{ inputs.attempt }}
         PAYLOAD_SSH: ${{ github.event.client_payload.ssh }}
         RETRY_SSH: ${{ github.event.client_payload.inputs.ssh }}
         PAYLOAD_NOCACHE: ${{ github.event.client_payload.nocache }}
@@ -142,8 +227,6 @@ jobs:
         RETRY_RELEASE: ${{ github.event.client_payload.inputs.release }}
         PAYLOAD_BINDIR: ${{ github.event.client_payload.bindir }}
         RETRY_BINDIR: ${{ github.event.client_payload.inputs.bindir }}
-        PAYLOAD_ATTEMPT: ${{ github.event.client_payload.attempt }}
-        RETRY_ATTEMPT: ${{ github.event.client_payload.inputs.attempt }}
       run: |
         # Strip newlines: one embedded in client_payload would inject extra
         # variables into $GITHUB_ENV.
@@ -160,7 +243,6 @@ jobs:
           echo "ARTIFACT=$(san "${PAYLOAD_ARTIFACT:-${RETRY_ARTIFACT:-${INPUT_ARTIFACT:-true}}}")"
           echo "DO_RELEASE=$(san "${PAYLOAD_RELEASE:-${RETRY_RELEASE:-${INPUT_RELEASE:-false}}}")"
           echo "KEEP_BINDIR=$(san "${PAYLOAD_BINDIR:-${RETRY_BINDIR:-${INPUT_BINDIR:-false}}}")"
-          echo "ATTEMPT=$(san "${PAYLOAD_ATTEMPT:-${RETRY_ATTEMPT:-${INPUT_ATTEMPT:-1}}}")"
         } >> "$GITHUB_ENV"
 
     - name: Initialization environment
@@ -174,81 +256,42 @@ jobs:
           python3-venv python3-pyelftools rsync swig unzip zlib1g-dev \
           file wget curl ca-certificates subversion xz-utils zstd ccache \
           cmake ninja-build libelf-dev libxml-parser-perl pkgconf patch \
-          bc cpio time zip jq erofs-utils qemu-utils tzdata
-        # VHDX images are enabled in .config; fail before compilation if the
-        # host-side converter is unavailable.
-        command -v qemu-img >/dev/null || { echo '::error::qemu-img is required for VHDX images'; exit 1; }
+          bc cpio time zip jq erofs-utils tzdata
         if [ "$SSH" = "true" ]; then apt-get install -y -qq tmux; fi
         id buildbot >/dev/null 2>&1 || useradd -m -s /bin/bash buildbot
         ln -snf "/usr/share/zoneinfo/$TZ" /etc/localtime
         git config --system --add safe.directory '*'
 
-    # The runner's CPU vendor is fixed at allocation and cannot be changed
-    # within a run, so retrying means starting a new run: on a non-AMD runner,
-    # re-dispatch with attempt+1 and cancel this one. After 5 attempts, build on
-    # whatever was allocated so a firmware always comes out.
-    - name: Require an AMD runner
-      id: cpu
-      run: |
-        vendor=$(awk -F': ' '/^vendor_id/{print $2; exit}' /proc/cpuinfo)
-        model=$(awk -F': ' '/^model name/{print $2; exit}' /proc/cpuinfo)
-        # attempt arrives from client_payload as external input: keep digits
-        # only, and treat anything unusable as attempt 1.
-        attempt=$(printf '%s' "$ATTEMPT" | tr -cd '0-9')
-        [ -n "$attempt" ] || attempt=1
-        echo "::notice::attempt $attempt/5 — $vendor / $model"
-        if [ "$vendor" = "AuthenticAMD" ]; then
-          echo "retry=false" >> "$GITHUB_OUTPUT"
-        elif [ "$attempt" -ge 5 ]; then
-          echo "::warning::no AMD runner after 5 attempts, building on $vendor"
-          echo "retry=false" >> "$GITHUB_OUTPUT"
-        else
-          echo "next=$((attempt + 1))" >> "$GITHUB_OUTPUT"
-          echo "retry=true" >> "$GITHUB_OUTPUT"
-        fi
-
-    - name: Re-dispatch onto another runner
-      if: steps.cpu.outputs.retry == 'true'
-      uses: peter-evans/repository-dispatch@main
-      with:
-        token: ${{ secrets.GITHUB_TOKEN }}
-        event-type: Retry on AMD
-        client-payload: |
-          {
-            "inputs": {
-              "attempt": ${{ toJSON(steps.cpu.outputs.next) }},
-              "ssh": ${{ toJSON(env.SSH) }},
-              "nocache": ${{ toJSON(env.NOCACHE) }},
-              "repo": ${{ toJSON(env.REPO_URL) }},
-              "branch": ${{ toJSON(env.REPO_BRANCH) }},
-              "name": ${{ toJSON(env.FIRMWARE_NAME) }},
-              "feeds_conf": ${{ toJSON(env.FEEDS_CONF) }},
-              "config": ${{ toJSON(env.BUILD_CONFIG) }},
-              "kernel_config": ${{ toJSON(env.KERNEL_CONFIG) }},
-              "artifact": ${{ toJSON(env.ARTIFACT) }},
-              "release": ${{ toJSON(env.DO_RELEASE) }},
-              "bindir": ${{ toJSON(env.KEEP_BINDIR) }}
-            }
-          }
-
-    - name: Cancel this run
-      if: steps.cpu.outputs.retry == 'true'
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: |
-        curl -sS -X POST \
-          -H "Authorization: Bearer $GH_TOKEN" \
-          -H "Accept: application/vnd.github+json" \
-          "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
-        # Cancellation is asynchronous. Wait for it, and exit non-zero so the
-        # later steps do not run if it never lands.
-        sleep 60
-        exit 1
-
     - name: Checkout
       uses: actions/checkout@main
       with:
         persist-credentials: false
+
+    - name: Generate variant configuration
+      run: |
+        [ -f "$BUILD_CONFIG" ] || { echo "::error::missing build config: $BUILD_CONFIG"; exit 1; }
+        case "$BUILD_VARIANT" in
+          intel-x86-64-v2) arch=x86-64-v2 ;;
+          intel-x86-64-v4) arch=x86-64-v4 ;;
+          *) echo "::error::unknown variant: $BUILD_VARIANT"; exit 1 ;;
+        esac
+        fragment="configs/cpu/${BUILD_VARIANT}.config"
+        [ "$(cat "$fragment")" = "CONFIG_TARGET_OPTIMIZATION=\"-O2 -pipe -march=$arch\"" ] || {
+          echo "::error::invalid CPU configuration: $fragment"; exit 1;
+        }
+        cp "$BUILD_CONFIG" .variant-build.config
+        sed -i '/^CONFIG_TARGET_OPTIMIZATION=/d' .variant-build.config
+        cat "$fragment" >> .variant-build.config
+        echo 'BUILD_CONFIG=.variant-build.config' >> "$GITHUB_ENV"
+
+    - name: Install virtual disk converter when requested
+      env:
+        DEBIAN_FRONTEND: noninteractive
+      run: |
+        if [ -f "$BUILD_CONFIG" ] && grep -qE '^CONFIG_(VHDX|VMDK|VDI|QCOW2)_IMAGES=y$' "$BUILD_CONFIG"; then
+          apt-get install -y -qq --no-install-recommends qemu-utils
+          command -v qemu-img >/dev/null || { echo '::error::qemu-img is required for virtual disk images'; exit 1; }
+        fi
 
     # Derive the target from .config so nothing like target/linux/x86 has to be
     # hardcoded in the workflow.
@@ -280,20 +323,13 @@ jobs:
 
     - name: Clone source code
       run: |
-        # branch=latest -> resolve the newest openwrt-YY.MM stable branch
-        if [ "$REPO_BRANCH" = "latest" ]; then
-          b=$(git ls-remote --heads "$REPO_URL" 'openwrt-*' \
-              | sed 's#.*refs/heads/##' \
-              | grep -E '^openwrt-[0-9]{2}\.[0-9]{2}$' | sort -V | tail -n1)
-          [ -n "$b" ] || { echo "::error::cannot resolve the newest stable branch from $REPO_URL"; exit 1; }
-          echo "::notice::branch latest -> $b"
-          REPO_BRANCH="$b"
-          echo "REPO_BRANCH=$b" >> "$GITHUB_ENV"
-        fi
         mkdir -p "$BUILD_ROOT"
         ln -snf "$BUILD_ROOT" "$GITHUB_WORKSPACE/openwrt"
         df -hT /mnt
-        git clone --depth=1 --single-branch -b "$REPO_BRANCH" "$REPO_URL" "$BUILD_ROOT"
+        git init "$BUILD_ROOT"
+        git -C "$BUILD_ROOT" remote add origin "$PINNED_SOURCE_REPO"
+        git -C "$BUILD_ROOT" fetch --depth=1 origin "$PINNED_SOURCE_REV"
+        git -C "$BUILD_ROOT" checkout --detach FETCH_HEAD
         git -C "$BUILD_ROOT" log -1 --oneline
 
     # tools/llvm-bpf is the largest single piece of the host toolchain, and
@@ -357,30 +393,36 @@ jobs:
                 # actual runtime and compiler, not just the image tag.
                 cat /etc/os-release
                 dpkg-query -W -f='${Package}=${Version}\n' libc6 libstdc++6 gcc g++ clang
-                find tools toolchain -type f -print0 | sort -z | xargs -0 sha256sum
+                {
+                  find tools toolchain include scripts config -type f -print0
+                  find "target/linux/$TARGET_BOARD" -type f \( -name Makefile -o -name '*.mk' \) -print0
+                  printf '%s\0' Config.in rules.mk
+                } | sort -z | xargs -0 sha256sum
                 # Config that affects toolchain output belongs in the key too,
                 # or a gcc/libc change reuses the wrong cache
-                grep -hE '^CONFIG_(TARGET_(BOARD|SUBTARGET|ARCH_PACKAGES)=|LIBC|GCC_|BINUTILS_|TOOLCHAIN_|USE_MUSL|USE_GLIBC|BPF_TOOLCHAIN_|USE_LLVM_)' \
+                grep -hE '^CONFIG_(TARGET_(BOARD|SUBTARGET|ARCH_PACKAGES|OPTIMIZATION)=|EXTRA_OPTIMIZATION=|CPU_TYPE=|CCACHE|LIBC|GCC_|BINUTILS_|TOOLCHAIN_|USE_MUSL|USE_GLIBC|BPF_TOOLCHAIN_|USE_LLVM_)' \
                   "$GITHUB_WORKSPACE/$BUILD_CONFIG" 2>/dev/null || true
               } | sha256sum | cut -c1-16 )
-        cfg=$(sha256sum "$GITHUB_WORKSPACE/$BUILD_CONFIG" 2>/dev/null | cut -c1-16)
+        # Package sources are shared across the two CPU variants. Strip only
+        # their optimization line so both can reuse one downloaded-source cache.
+        cfg=$(sed '/^CONFIG_TARGET_OPTIMIZATION=/d' "$GITHUB_WORKSPACE/$BUILD_CONFIG" | sha256sum | cut -c1-16)
         [ -n "$cfg" ] || cfg=noconfig
-        # nocache=true suffixes the key so it must miss, while still saving a
-        # fresh cache.
-        if [ "$NOCACHE" = "true" ]; then tc="${tc}-r${GITHUB_RUN_ID}"; cfg="${cfg}-r${GITHUB_RUN_ID}"; fi
-        # dl's restore-keys has to expire along with nocache. Hardcoded to
-        # dl-<target>-, a missed exact key falls straight back to the newest dl
-        # cache, making nocache a no-op for dl. toolchain has no restore-keys
-        # and ccache's prefix already carries the run id, so neither is affected.
-        dl_restore="dl-${TARGET_ID}-"
-        [ "$NOCACHE" = "true" ] && dl_restore=""
+        # A weekly download snapshot limits duplicate cache storage while
+        # refreshing the immutable GitHub cache as upstream packages change.
+        dl_period=$(date -u +%G%V)
+        dl_restore="dl-${TARGET_ID}-${cfg}-"
+        if [ "$NOCACHE" = "true" ]; then
+          tc="${tc}-r${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          dl_period="clean-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          dl_restore=""
+        fi
         {
-          echo "TC_KEY=toolchain-${TARGET_ID}-${tc}"
-          echo "CC_KEY=ccache-${TARGET_ID}-${tc}"
-          echo "DL_KEY=dl-${TARGET_ID}-${cfg}"
+          echo "TC_KEY=toolchain-v2-${TARGET_ID}-${BUILD_VARIANT}-${tc}"
+          echo "CC_KEY=ccache-v2-${TARGET_ID}-${BUILD_VARIANT}-${tc}"
+          echo "DL_KEY=dl-${TARGET_ID}-${cfg}-${dl_period}"
           echo "DL_RESTORE=${dl_restore}"
         } >> "$GITHUB_ENV"
-        echo "toolchain key = toolchain-${TARGET_ID}-${tc}"
+        echo "toolchain key = toolchain-v2-${TARGET_ID}-${BUILD_VARIANT}-${tc}"
 
     - name: Cache toolchain
       id: tc-cache
@@ -395,11 +437,12 @@ jobs:
       uses: actions/cache@main
       with:
         path: openwrt/.ccache
-        key: ${{ env.CC_KEY }}-${{ github.run_id }}
+        key: ${{ env.CC_KEY }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: ${{ env.CC_KEY }}-
 
     - name: Cache dl
-      uses: actions/cache@main
+      id: dl-cache
+      uses: actions/cache/restore@main
       with:
         # dl holds only PKG_HASH-verified tarballs -- after-installing-feed.sh
         # moves the Go module cache out to build_dir/ -- so a prefix fallback is
@@ -411,11 +454,17 @@ jobs:
     # On a cache hit, strip the toolchain stamp dependencies out of the
     # top-level Makefile so make does not rebuild the toolchain.
     - name: Skip toolchain rebuild
+      id: toolchain-check
       if: steps.tc-cache.outputs.cache-hit == 'true'
       run: |
         cd openwrt
-        if ! ls -d staging_dir/toolchain-* >/dev/null 2>&1; then
-          echo "::warning::cache hit but staging_dir/toolchain-* is missing, rebuilding the toolchain anyway"
+        compiler_found=false
+        for compiler in staging_dir/toolchain-*/bin/*-gcc; do
+          if [ -x "$compiler" ]; then compiler_found=true; break; fi
+        done
+        if [ ! -x staging_dir/host/bin/autoconf ] || [ "$compiler_found" != 'true' ]; then
+          echo '::warning::incomplete toolchain cache; clearing restored files and rebuilding'
+          rm -rf -- staging_dir/host staging_dir/hostpkg staging_dir/toolchain-*
           exit 0
         fi
         # shellcheck disable=SC2016 # $( ) here is a literal Makefile token, not shell expansion
@@ -423,6 +472,7 @@ jobs:
         # shellcheck disable=SC2016
         sed -i 's/ $(tool.*\/stamp-install)//;' Makefile
         echo "toolchain restored, rebuild skipped"
+        echo 'usable=true' >> "$GITHUB_OUTPUT"
 
     - name: Load custom feeds
       run: |
@@ -479,8 +529,6 @@ jobs:
     - name: Set variables
       run: |
         {
-          echo "BUILD_TIME=$(date +"%Y%m%d%H%M")"
-          echo "BUILD_NUMBER=$(git rev-parse --short HEAD)"
           echo "SOURCE_REV=$(git -C openwrt rev-parse --short HEAD)"
         } >> "$GITHUB_ENV"
         cd openwrt
@@ -499,10 +547,11 @@ jobs:
       run: |
         mkdir -p openwrt/files/etc/uci-defaults
         cat > openwrt/files/etc/uci-defaults/99z-easyupdate <<EOF
-        sed -i '/^DISTRIB_GITHUB=/d;/^DISTRIB_VERSIONS=/d' /etc/openwrt_release
+        sed -i '/^DISTRIB_GITHUB=/d;/^DISTRIB_VERSIONS=/d;/^DISTRIB_VARIANT=/d' /etc/openwrt_release
         cat >> /etc/openwrt_release <<'REL'
         DISTRIB_GITHUB='${{ github.server_url }}/${{ github.repository }}'
         DISTRIB_VERSIONS='${BUILD_TIME}_${BUILD_NUMBER}'
+        DISTRIB_VARIANT='${BUILD_VARIANT}'
         REL
         exit 0
         EOF
@@ -535,6 +584,12 @@ jobs:
         # shellcheck disable=SC2016 # single quotes are intentional: expand inside the su subshell, not here
         su -m buildbot -c 'export HOME=/mnt/buildhome; cd "$GITHUB_WORKSPACE/openwrt" && make defconfig && make download -j$(($(nproc)*4))'
         cd openwrt
+        case "$BUILD_VARIANT" in
+          intel-x86-64-v2) arch=x86-64-v2 ;;
+          intel-x86-64-v4) arch=x86-64-v4 ;;
+        esac
+        grep -Fx "CONFIG_TARGET_OPTIMIZATION=\"-O2 -pipe -march=$arch\"" .config || { echo '::error::target optimization did not survive defconfig'; exit 1; }
+        grep -Fx 'CONFIG_PACKAGE_kmod-igc=y' .config || { echo '::error::Intel I225-V igc driver was not selected'; exit 1; }
         # Drop truncated downloads and fetch again, rather than deferring the
         # failure to the compile stage.
         # Not `find ... | grep -q`: grep exits early and SIGPIPEs find before it
@@ -546,6 +601,15 @@ jobs:
           su -m buildbot -c 'export HOME=/mnt/buildhome; cd "$GITHUB_WORKSPACE/openwrt" && make download -j$(($(nproc)*4))'
         fi
 
+    # Only one selected variant saves the shared source cache, so parallel
+    # jobs do not compete to create the same immutable cache key.
+    - name: Save shared source downloads
+      if: env.BUILD_VARIANT == env.CACHE_WRITER && steps.dl-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@main
+      with:
+        path: openwrt/dl
+        key: ${{ env.DL_KEY }}
+
     # Full parallelism is safe: tools/libtool failures here come from a RELEASE
     # environment variable poisoning autoconf's version (see docs/build-constraints.md), not
     # from -j, so lowering it only wastes time. No retry either -- a failure is
@@ -556,7 +620,7 @@ jobs:
       # nothing for a target named explicitly on the command line, so running
       # tools/install anyway makes the cache worthless. It is a separate step
       # only to keep host-tool failures apart from package failures in the log.
-      if: steps.tc-cache.outputs.cache-hit != 'true'
+      if: steps.toolchain-check.outputs.usable != 'true'
       run: |
         # shellcheck disable=SC2016 # single quotes are intentional: expand inside the su subshell, not here
         su -m buildbot -c '
@@ -570,6 +634,15 @@ jobs:
           cd "$GITHUB_WORKSPACE/openwrt"
           make -j$(nproc) tools/install
         '
+
+    - name: Reset compiler cache statistics
+      run: |
+        if grep -Fxq 'CONFIG_CCACHE=y' "$BUILD_ROOT/.config" && grep -Fxq 'CONFIG_CCACHE_DIR=""' "$BUILD_ROOT/.config" && [ -x "$BUILD_ROOT/staging_dir/host/bin/ccache" ]; then
+          # shellcheck disable=SC2016 # expand BUILD_ROOT in the buildbot shell
+          su -m buildbot -c 'export CCACHE_DIR="$BUILD_ROOT/.ccache"; "$BUILD_ROOT/staging_dir/host/bin/ccache" --zero-stats' || echo '::warning::could not reset ccache statistics'
+        else
+          echo '::notice::default ccache directory or compiler cache unavailable'
+        fi
 
     - name: Compile the firmware
       id: compile
@@ -588,11 +661,21 @@ jobs:
         '
         echo "status=success" >> "$GITHUB_OUTPUT"
 
+    - name: Report compiler cache statistics
+      if: (!cancelled())
+      run: |
+        if grep -Fxq 'CONFIG_CCACHE=y' "$BUILD_ROOT/.config" && grep -Fxq 'CONFIG_CCACHE_DIR=""' "$BUILD_ROOT/.config" && [ -x "$BUILD_ROOT/staging_dir/host/bin/ccache" ]; then
+          # shellcheck disable=SC2016 # expand BUILD_ROOT in the buildbot shell
+          su -m buildbot -c 'export CCACHE_DIR="$BUILD_ROOT/.ccache"; "$BUILD_ROOT/staging_dir/host/bin/ccache" --show-stats' || echo '::warning::could not read ccache statistics'
+        else
+          echo '::notice::ccache statistics unavailable'
+        fi
+
     - name: Upload build logs
       uses: actions/upload-artifact@main
       if: failure() && steps.compile.conclusion == 'failure'
       with:
-        name: build-logs_${{ env.TARGET_ID }}
+        name: build-logs_${{ env.BUILD_VARIANT }}_${{ env.BUILD_TIME }}_${{ env.BUILD_NUMBER }}_${{ github.run_attempt }}
         path: |
           openwrt/logs
           openwrt/.config
@@ -609,7 +692,7 @@ jobs:
       uses: actions/upload-artifact@main
       if: steps.compile.outputs.status == 'success' && env.KEEP_BINDIR == 'true' && !cancelled()
       with:
-        name: ${{ env.FIRMWARE_NAME }}_bin_${{ env.DEVICE_NAME }}_${{ env.BUILD_TIME }}_${{ env.BUILD_NUMBER }}
+        name: ${{ env.FIRMWARE_NAME }}_bin_${{ env.BUILD_VARIANT }}_${{ env.BUILD_TIME }}_${{ env.BUILD_NUMBER }}
         path: openwrt/bin
         compression-level: 0      # contents are already gz/zst; recompressing burns CPU for nothing
         retention-days: 30
@@ -631,34 +714,91 @@ jobs:
         fi
         ls -lh "$tgt"
 
-    - name: Organize files
+    - name: Organize firmware artifact
       id: organize
       if: steps.compile.outputs.status == 'success' && (env.ARTIFACT == 'true' || env.DO_RELEASE == 'true') && !cancelled()
       run: |
-        cd openwrt/bin/targets/*/*
-        rm -rf packages
-        echo "FIRMWARE=$PWD" >> "$GITHUB_ENV"
-        echo "status=success" >> "$GITHUB_OUTPUT"
+        mkdir -p "$GITHUB_WORKSPACE/firmware"
+        shopt -s nullglob
+        images=(openwrt/bin/targets/*/*/*-erofs-combined-efi.img.gz)
+        [ "${#images[@]}" -eq 1 ] || { echo '::error::expected exactly one EFI EROFS image'; exit 1; }
+        image="immortalwrt-${BUILD_VARIANT}-combined-efi.img.gz"
+        cp "${images[0]}" "$GITHUB_WORKSPACE/firmware/$image"
+        for item in openwrt/bin/targets/*/*/{config.buildinfo,feeds.buildinfo,version.buildinfo,*.manifest}; do
+          [ ! -f "$item" ] || cp "$item" "$GITHUB_WORKSPACE/firmware/"
+        done
+        cp openwrt/.config "$GITHUB_WORKSPACE/firmware/build.config"
+        git -C openwrt/package/luci-app-podman rev-parse HEAD > "$GITHUB_WORKSPACE/firmware/luci-app-podman.commit"
+        (cd "$GITHUB_WORKSPACE/firmware" && sha256sum "$image" > sha256sums)
+        echo 'status=success' >> "$GITHUB_OUTPUT"
 
-    - name: Upload firmware directory to artifact
+    - name: Upload firmware artifact
       uses: actions/upload-artifact@main
-      if: steps.organize.outputs.status == 'success' && env.ARTIFACT == 'true' && !cancelled()
+      if: steps.organize.outputs.status == 'success' && !cancelled()
       with:
-        name: ${{ env.FIRMWARE_NAME }}_firmware_${{ env.DEVICE_NAME }}_${{ env.BUILD_TIME }}_${{ env.BUILD_NUMBER }}
-        path: ${{ env.FIRMWARE }}
+        name: ${{ matrix.artifact_prefix }}_${{ env.BUILD_TIME }}_${{ env.BUILD_NUMBER }}
+        path: firmware/
         compression-level: 0
         retention-days: 30
+        if-no-files-found: error
+        overwrite: true
 
-    - name: Upload firmware to release
-      uses: softprops/action-gh-release@master
-      if: steps.organize.outputs.status == 'success' && env.DO_RELEASE == 'true' && !cancelled()
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  publish:
+    needs: [prepare, build]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - name: Download v2 firmware artifact
+      uses: actions/download-artifact@main
       with:
-        files: ${{ env.FIRMWARE }}/*
-        name: ${{ env.FIRMWARE_NAME }} ${{ env.DEVICE_NAME }}
-        tag_name: ${{ env.FIRMWARE_NAME }}_${{ env.DEVICE_NAME }}_${{ env.BUILD_TIME }}_${{ env.BUILD_NUMBER }}
+        name: firmware-intel-x86-64-v2_${{ needs.prepare.outputs.build_time }}_${{ needs.prepare.outputs.build_number }}
+        path: firmware/firmware-intel-x86-64-v2_${{ needs.prepare.outputs.build_time }}_${{ needs.prepare.outputs.build_number }}
+    - name: Download Tiger Lake firmware artifact
+      uses: actions/download-artifact@main
+      with:
+        name: ImmortalWrt_tigerlake-x86-64_${{ needs.prepare.outputs.build_time }}_${{ needs.prepare.outputs.build_number }}
+        path: firmware/firmware-intel-x86-64-v4_${{ needs.prepare.outputs.build_time }}_${{ needs.prepare.outputs.build_number }}
+    - name: Prepare release files
+      env:
+        BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
+        BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+      run: |
+        mkdir release
+        version="${BUILD_TIME}_${BUILD_NUMBER}"
+        left="firmware/firmware-intel-x86-64-v2_$version"
+        right="firmware/firmware-intel-x86-64-v4_$version"
+        for metadata in feeds.buildinfo version.buildinfo luci-app-podman.commit; do
+          if ! test -s "$left/$metadata" || ! cmp "$left/$metadata" "$right/$metadata"; then
+            echo "::error::$metadata is missing or differs between builds"; exit 1
+          fi
+          cp "$left/$metadata" release/
+        done
+        for variant in intel-x86-64-v2 intel-x86-64-v4; do
+          image="immortalwrt-${variant}-combined-efi.img.gz"
+          directory="firmware/firmware-${variant}_$version"
+          test -f "$directory/$image" || { echo "::error::missing $image"; exit 1; }
+          (cd "$directory" && sha256sum -c sha256sums)
+          cp "$directory/$image" release/
+          cp "$directory/config.buildinfo" "release/config-${variant}.buildinfo"
+          cp "$directory/build.config" "release/config-${variant}.full"
+          shopt -s nullglob
+          manifests=("$directory/"*.manifest)
+          [ "${#manifests[@]}" -eq 1 ] || { echo "::error::expected one manifest for $variant"; exit 1; }
+          cp "${manifests[0]}" "release/manifest-${variant}.txt"
+        done
+        (cd release && sha256sum immortalwrt-*-combined-efi.img.gz > sha256sums)
+    # Existing deployed updaters select the first EFI image from releases/latest.
+    # Keep the combined release a prerelease until every device is migrated.
+    - name: Publish migration prerelease
+      uses: softprops/action-gh-release@master
+      with:
+        prerelease: true
+        files: release/*
+        name: ImmortalWrt ${{ needs.prepare.outputs.build_time }}
+        tag_name: ImmortalWrt_${{ needs.prepare.outputs.build_time }}_${{ needs.prepare.outputs.build_number }}
         body: |
-          - Target: `${{ env.TARGET_ID }}` / `${{ env.DEVICE_NAME }}`
-          - Source: ${{ env.REPO_URL }} @ `${{ env.REPO_BRANCH }}` (`${{ env.SOURCE_REV }}`)
-          - Config: ${{ github.repository }}@`${{ env.BUILD_NUMBER }}`
+          Contains Intel x86-64-v2 and x86-64-v4 images.
+          Source: ${{ needs.prepare.outputs.repo }} @ ${{ needs.prepare.outputs.branch }} (`${{ needs.prepare.outputs.revision }}`)
+          Migrate all deployed devices to the variant-aware updater before promoting this prerelease.

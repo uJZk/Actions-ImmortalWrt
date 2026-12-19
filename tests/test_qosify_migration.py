@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
-PATCH = ROOT / 'patches/qosify/100-disable-autorate-ingress.patch'
+PATCH = ROOT / 'patches/100-qosify-disable-autorate-ingress.patch'
 DEFAULTS = ROOT / 'files/etc/uci-defaults/93-router-defaults'
 
 

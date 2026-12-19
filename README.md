@@ -12,12 +12,15 @@ ImmortalWrt into `openwrt/` on the runner and injects this repo's `.config`,
 kernel fragment, `files/` overlay, and two feed-patch scripts into that tree.
 Editing anything here changes a build recipe, not a program.
 
-The configured output includes a GPT/EFI image with an EROFS root
-(`*combined-efi.img.gz`), VHDX images, and a rootfs tarball. BIOS GRUB,
-SquashFS and ext4 images are switched off. The target is a single generic
-x86_64 profile, compiled with `-march=goldmont-plus` -- that is one specific box (a J4125 mini PC), not a portable default. This is one
-person's build, tuned for a mainland-China home line; treat it as a starting
-point to fork, not as a distribution.
+The configured output is a GPT/EFI image with an EROFS root
+(`*combined-efi.img.gz`). VHDX, standalone rootfs images and tarballs, BIOS
+GRUB, SquashFS and ext4 images are disabled. The workflow builds two Intel
+variants, `x86-64-v2` and `x86-64-v4`, from the same upstream commit. Confirm
+that each device supports its variant before flashing; v4 requires AVX-512 and
+other CPU and OS features. The firmware includes the `igc` driver for Intel
+I225-V. Hyper-V and virtio guest drivers are disabled in the kernel config.
+This is one person's build, tuned for a mainland-China home line; treat it as a
+starting point to fork, not as a distribution.
 
 ## What is in the image, and why
 
@@ -44,7 +47,7 @@ flow offload and packet steering, are overwritten on each flash even though `/et
 ## Building it
 
 1. Fork this repository.
-2. Adjust `.config` (packages, partition sizes, `CONFIG_TARGET_OPTIMIZATION`),
+2. Adjust `.config` (packages and partition sizes),
    `config-6.18` (kernel symbols), and `files/` (the rootfs overlay).
 3. Run the **Build ImmortalWrt** workflow from the Actions tab.
 
@@ -52,20 +55,42 @@ Inputs worth knowing:
 
 | Input | Default | Notes |
 | --- | --- | --- |
+| `build_goldmont-plus`, `build_tigerlake` | `true`, `true` | Select the J4125 v2 and Tiger Lake v4 builds independently; at least one is required. |
 | `branch` | `master` | ImmortalWrt's rolling branch. `latest` resolves the newest `openwrt-YY.MM` stable branch instead. |
-| `nocache` | `false` | Suffixes all cache keys with the run id and blanks the `dl` fallback, so toolchain/ccache/dl genuinely miss. Try this first when a result looks stale. |
+| `nocache` | `false` | Uses run- and attempt-specific keys and disables the `dl` fallback, so toolchain/ccache/dl genuinely miss, including on a rerun. Try this first when a result looks stale. |
 | `ssh` | `false` | Opens an upterm session on the runner for interactive debugging. |
-| `release` | `false` | Publishes the images as a GitHub release. The OTA updater reads releases, so this is what makes updates available to flashed devices. |
-| `artifact` | `true` | Uploads the firmware directory as a workflow artifact. |
+| `release` | `false` | Publishes both successful variants together as a prerelease; requires both build targets to be selected. |
+| `artifact` | `true` | Uploads a separate firmware artifact for each variant. Also required internally when publishing a release. |
 | `bindir` | `false` | Uploads the whole `bin/` tree plus packaged kmod/package archives. |
 | `repo`, `name`, `config`, `kernel_config`, `feeds_conf` | -- | Point the build at a different source tree or a different set of config files. |
 
-A build takes roughly an hour on a warm cache. The job asks for an AMD runner: on
-a non-AMD one it re-dispatches itself and cancels the current run for up to
-four retries. The fifth attempt builds even on a non-AMD runner, so a single
-manual dispatch can leave cancelled runs behind. `update-checker.yml` watches
-the upstream branch and dispatches a build when it moves; `lint.yml` runs
-`actionlint` and `shellcheck`.
+Each run resolves the upstream source commit once and builds the selected variants;
+the default builds both in parallel when two runners are available. Each uses all available runner cores;
+queue time, cold caches and GitHub's concurrency limit affect elapsed time. The
+variants isolate toolchain and compiler caches, but share a weekly download
+cache snapshot. The build log reports per-compile ccache statistics. Caches
+compete for the repository's available quota, so eviction can cause cold builds.
+Each artifact includes its image, checksum, final configuration and
+build information. The v4 artifact is named `ImmortalWrt_tigerlake-x86-64_<version>`;
+its build still uses the `x86-64-v4` instruction set baseline. Release publication checks that both builds succeeded and
+that their feed revisions agree; it then packages both images with one checksum
+file. Failed builds retain separate logs for seven days. The `intel` name marks
+this project's variant; the x86-64 ISA levels are not exclusive to Intel CPUs.
+
+**OTA migration:** existing images run an updater that cannot distinguish the
+variants. New dual-variant releases are therefore prereleases and do not become
+GitHub's `latest` release automatically. Disable any existing automatic updater,
+verify CPU compatibility and each downloaded image's checksum, and manually
+flash the matching image on every device. After confirming that every device
+runs the new variant-aware updater, promote a complete prerelease to a regular
+release. Until then, do not expose a dual-variant release as `latest`. Release
+cleanup is disabled so it cannot evict the latest legacy release during migration.
+The workflow continues to create prereleases after promotion; switch it to
+regular releases only after migration is complete. The new updater refuses
+missing, unknown, ambiguous or mismatched variants.
+
+`update-checker.yml` watches upstream and dispatches both builds when it moves;
+`lint.yml` runs `actionlint`, `shellcheck` and the regression tests.
 
 ## Repository layout
 
@@ -75,6 +100,7 @@ the upstream branch and dispatches a build when it moves; `lint.yml` runs
 | `.github/workflows/update-checker.yml` | Watches upstream and dispatches a build on new commits. |
 | `.github/workflows/lint.yml` | actionlint + shellcheck on this repo. |
 | `.config` | The full OpenWrt build config: target, image format, package selection. |
+| `configs/cpu/` | Per-variant CPU optimization settings applied to the common config. |
 | `config-6.18` | Kernel fragment. Copied into the *subtarget* directory and renamed to the source tree's actual kernel version -- it replaces upstream's subtarget config rather than layering onto it. |
 | `files/` | Copied into the image as-is: uci-defaults, sysctl, hotplug scripts, nftables snippets, `easyupdate.sh`, `podman-stack`. |
 | `before-installing-feed.sh` | Runs in the cloned tree before `feeds update`: edits `feeds.conf.default`. |

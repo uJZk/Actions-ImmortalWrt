@@ -40,6 +40,15 @@ else
 	echo "::warning::$img has no unique bare 256 alignment argument (found $n256), alignment left unchanged -- recheck upstream Build/grub-*-img"
 fi
 
+# The combined EFI image uses the staged rootfs directly. Avoid separately
+# compressing the standalone rootfs image, which this project does not ship.
+if [ "$(grep -c '^[[:space:]]*IMAGES-y := rootfs\.img\(\.gz\)\?$' "$img")" -eq 2 ]; then
+	sed -i -E 's/^([[:space:]]*)IMAGES-y := rootfs\.img(\.gz)?$/\1IMAGES-y := # standalone rootfs disabled/' "$img"
+elif [ "$(grep -c '^[[:space:]]*IMAGES-y := # standalone rootfs disabled$' "$img")" -ne 2 ]; then
+	echo "::error::$img standalone rootfs image rules changed; review before building"
+	exit 1
+fi
+
 # luci-app-qbittorrent's LUCI_DEPENDS:=+qbittorrent forms a recursive dependency
 # at kconfig time and breaks make defconfig whether or not it is selected, so
 # the package is deleted outright. Warn if it is already gone rather than
