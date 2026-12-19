@@ -26,7 +26,11 @@ These constraints can fail silently; check them when changing the image or route
   checksum, and rejects an unknown or mismatched variant. Release tags retain
   the timestamp contract above. Legacy updaters select the first EFI image, so
   dual-variant releases remain prereleases until all devices are manually
-  migrated; never publish one as latest while an old updater is active.
+  migrated; never publish one as latest while an old updater is active. The
+  variant-aware updater searches the 100 most recent releases, including
+  prereleases, and selects the newest matching timestamp with exactly one image
+  for its variant and one checksum asset. The legacy updater cannot acquire this
+  migration automatically and requires the matching image to be installed manually.
 
 - **Scripts under `files/` may only use busybox applets this `.config` enables.** OpenWrt's
   busybox is a trimmed build and `BUSYBOX_CONFIG_<APPLET>` defaults to the
@@ -45,9 +49,9 @@ These constraints can fail silently; check them when changing the image or route
   busybox applet here, and an `apk`-installed copy would not survive sysupgrade, so both are
   compiled in. Dropping either package silently costs TRIM and the mount-time check.
   - **f2fs compression is deliberately off.** `config-6.18` carries
-    `# CONFIG_F2FS_FS_COMPRESSION is not set` as an explicit answer: this file replaces
-    upstream's subtarget config and the symbol is prompted, so deleting the line strands
-    `syncconfig` on the question. Enabling it saves no *reported* space -- f2fs keeps the
+    `# CONFIG_F2FS_FS_COMPRESSION is not set` as an explicit override. The workflow merges
+    the fragment onto the upstream subtarget config and checks the final setting after the
+    build. Enabling it saves no *reported* space -- f2fs keeps the
     saved blocks reserved to the file so a later overwrite of a compressed cluster can never
     hit `ENOSPC`, and both `du` and `df` still charge the full size. Only
     `F2FS_IOC_RELEASE_COMPRESS_BLOCKS` (`f2fs_io release_cblocks`, in the unselected

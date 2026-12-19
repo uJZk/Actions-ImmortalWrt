@@ -66,25 +66,32 @@ These constraints can fail silently; check them when changing the build recipe.
   inputs are therefore exported as `DO_RELEASE`/`KEEP_BINDIR`, and both `make` steps
   `unset RELEASE VERSION PACKAGE PREFIX` as a second layer.
 
-- **The kernel config must land in the *subtarget* directory, not the board directory.**
-  Kernel configs merge `target/linux/generic` -> `<board>` -> `<board>/<subtarget>`, and
-  `scripts/kconfig.pl`'s `+` operator is a plain assignment, so **the last file wins
-  unconditionally**: a fragment left at board level is silently overridden for every symbol
-  upstream also sets in the subtarget file. "Load custom configuration" therefore moves it
-  into `target/linux/$TARGET_BOARD/$TARGET_SUBTARGET/` when that directory exists. Deleting
-  a line from the fragment is not a no-op either -- the file *replaces* upstream's subtarget
-  config rather than layering onto it, so a removed symbol loses upstream's value, and for a
-  prompted symbol nothing else in the chain answers, so non-interactive `syncconfig` stops
-  at the question and fails `target/linux` seconds in.
+- **Do not export `BUILD_VARIANT` for firmware selection.** OpenWrt uses that make
+  variable for individual package variants. Exporting a firmware CPU name as
+  `BUILD_VARIANT` caused iproute2 to configure an unknown package variant and fail.
+  The workflow uses `FIRMWARE_VARIANT` instead.
 
-- **The kernel config filename is derived, not hardcoded.** "Resolve build target" reads
-  `CONFIG_TARGET_BOARD`/`CONFIG_TARGET_SUBTARGET` from `.config`; "Load custom
-  configuration" reads the source tree's actual `KERNEL_PATCHVER` from the target Makefile
-  and renames the fragment to `config-$kver`. If upstream's kernel version has drifted from
-  the file's own version, the workflow emits an `::warning::` and applies the fragment under
-  the *source's* version anyway -- the filename's version is not authoritative once bumped.
-  Treat that warning as real work: the fragment is upstream's subtarget config plus
-  deliberate deltas, and a kernel bump can delete the symbols those deltas name.
+- **The kernel fragment must merge into the *subtarget* config, not the board config.**
+  Kernel configs merge `target/linux/generic` -> `<board>` -> `<board>/<subtarget>`;
+  a board-level override can be silently replaced by the subtarget. The workflow uses
+  the source tree's `scripts/kconfig.pl` to merge `config-6.18` onto the upstream
+  subtarget file. `scripts/merge-kernel-config.py` validates the fragment and the result
+  before atomically replacing the temporary checkout's file. It fails if either config is
+  missing. Deleting a fragment line now restores the upstream value, which can change the
+  generated kernel; check both Kconfig dependencies and the final `.config` first.
+  The CPU count and preemption choice are exposed by OpenWrt and live in `.config`.
+  After compilation `scripts/verify-kernel-config.py` checks the generated kernel config
+  for the project-critical Intel, network, filesystem and virtualization settings.
+  The default CPU frequency governor is `performance`; `intel_pstate` in active mode
+  uses its own policy with the same name. Runtime services or preserved settings can
+  override these defaults, and firmware controls the processor's behavior.
+
+- **The upstream kernel config filename is derived, not hardcoded.** "Resolve build target"
+  reads `CONFIG_TARGET_BOARD`/`CONFIG_TARGET_SUBTARGET` from `.config`; "Load custom
+  configuration" reads `KERNEL_PATCHVER` from the target Makefile and merges into its
+  `config-$kver`. If the version differs from the fragment's filename, the workflow warns
+  and attempts the merge. Review the fragment for renamed or removed kernel symbols; the
+  post-build verification checks important settings but does not prove every option.
 
 - **No `actions/setup-go` step, and none is needed.** `dae` declares
   `PKG_BUILD_DEPENDS:=golang/host bpf-headers` and builds via `golang-package.mk`, so

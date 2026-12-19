@@ -97,5 +97,10 @@ jobs:
     - name: Test build target selection
       run: python3 tests/test_build_target_selection.py
 
+    - name: Test kernel config merge
+      run: |
+        python3 tests/test_kernel_config_merge.py
+        python3 tests/test_kernel_config_verify.py
+
     - name: shellcheck
       run: shellcheck -S warning before-installing-feed.sh after-installing-feed.sh scripts/apply-upnp-patches.sh scripts/apply-pppoe-multiqueue.sh files/usr/bin/easyupdate.sh files/etc/hotplug.d/net/20-rps-xps files/etc/hotplug.d/iface/20-rps-xps files/usr/libexec/arm-xps-flowlimit files/etc/uci-defaults/90-luci-theme files/etc/uci-defaults/91-unbound-odhcpd files/etc/uci-defaults/92-flowtable-no-wandev files/etc/uci-defaults/93-router-defaults files/etc/uci-defaults/94-unbound-private-tld files/etc/uci-defaults/95-apk-mirror files/usr/bin/podman-stack

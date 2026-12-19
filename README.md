@@ -82,12 +82,12 @@ Failed builds retain separate logs for seven days.
 variants. New dual-variant releases are therefore prereleases and do not become
 GitHub's `latest` release automatically. Disable any existing automatic updater,
 verify CPU compatibility and each downloaded image's checksum, and manually
-flash the matching image on every device. After confirming that every device
-runs the new variant-aware updater, promote a complete prerelease to a regular
-release. Until then, do not expose a dual-variant release as `latest`. Release
+flash the matching image on every device. The new updater can select the newest
+matching prerelease, so subsequent updates work without promotion. Until every
+device has migrated, do not expose a dual-variant release as `latest`. Release
 cleanup is disabled so it cannot evict the latest legacy release during migration.
-The workflow continues to create prereleases after promotion; switch it to
-regular releases only after migration is complete. The new updater refuses
+The workflow continues to create prereleases; switch it to regular releases
+only after migration is complete. The new updater refuses
 missing, unknown, ambiguous or mismatched variants.
 
 `update-checker.yml` watches upstream and dispatches both builds when it moves;
@@ -102,7 +102,7 @@ missing, unknown, ambiguous or mismatched variants.
 | `.github/workflows/lint.yml` | actionlint + shellcheck on this repo. |
 | `.config` | The full OpenWrt build config: target, image format, package selection. |
 | `configs/cpu/` | Per-variant CPU optimization settings applied to the common config. |
-| `config-6.18` | Kernel fragment. Copied into the *subtarget* directory and renamed to the source tree's actual kernel version -- it replaces upstream's subtarget config rather than layering onto it. |
+| `config-6.18` | Project kernel overrides, merged onto the upstream x86/64 subtarget config; exposed kernel options are kept in `.config`. |
 | `files/` | Copied into the image as-is: uci-defaults, sysctl, hotplug scripts, nftables snippets, `easyupdate.sh`, `podman-stack`. |
 | `before-installing-feed.sh` | Runs in the cloned tree before `feeds update`: edits `feeds.conf.default`. |
 | `after-installing-feed.sh` | Runs after `feeds install`: patches packages and build settings, including PPPoE multiqueue, qosify, miniupnpd, the LuCI theme, and image partition alignment; clones `luci-app-podman`. |
@@ -136,7 +136,7 @@ are relative to the upstream tree, not to this repo.
 
 Read [`AGENTS.md`](AGENTS.md) and its linked notes. They document constraints that are
 not visible from the file you would be editing -- toolchain caching, the prebuilt LLVM-BPF
-fetch ordering, why the kernel fragment must land in the subtarget directory, the
+fetch ordering, why the kernel fragment merges into the subtarget configuration, the
 OTA version contract with routers already in the field, and the interactions
 between flow offload, qosify and dae. Several of them fail silently.
 

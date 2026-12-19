@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise variant selection without contacting GitHub or invoking sysupgrade."""
 from pathlib import Path
+import hashlib
+import json
 import os
 import subprocess
 import tempfile
@@ -16,9 +18,8 @@ class VariantSelectionTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.release = Path(self.tmp.name) / 'openwrt_release'
         source = SCRIPT.read_text().split('\nrotateLog\n\nif [ -z "$1" ]', 1)[0]
+        source = source.replace('/tmp', self.tmp.name)
         source = source.replace('/etc/openwrt_release', str(self.release))
-        source = source.replace("readonly LOG_MAIN='/tmp/easyupdatemain.log'",
-                                f"readonly LOG_MAIN='{self.tmp.name}/easyupdate.log'")
         self.library = Path(self.tmp.name) / 'library.sh'
         self.library.write_text(source + '\n')
 
@@ -58,6 +59,65 @@ class VariantSelectionTests(unittest.TestCase):
         result = self.run_bash('sysupgrade() { exit 42; }; file=immortalwrt-tigerlake-x86-64-combined-efi.img.gz; flashFirmware')
         self.assertEqual(result.returncode, 1)
         self.assertIn('variant', result.stdout)
+
+    def test_checksum_requires_the_exact_filename(self):
+        name = 'immortalwrt-goldmont-plus-x86-64-combined-efi.img.gz'
+        image = Path(self.tmp.name) / name
+        image.write_bytes(b'firmware')
+        digest = hashlib.sha256(b'firmware').hexdigest()
+        sums = Path(self.tmp.name) / (name + '-sha256')
+        sums.write_text(f'{digest}  {name}\n')
+        self.assertEqual(self.run_bash(f'checkSha {name}').returncode, 0)
+        for lines in (f'{digest}  {name}.other\n',
+                      f'{digest}  {name}\n{digest}  {name}\n',
+                      f'{digest}  ../{name}\n'):
+            sums.write_text(lines)
+            self.assertNotEqual(self.run_bash(f'checkSha {name}').returncode, 0)
+        sums.write_text(f'{digest}  {name}\n')
+        image.write_bytes(b'changed')
+        self.assertNotEqual(self.run_bash(f'checkSha {name}').returncode, 0)
+
+    def test_newest_matching_prerelease_is_selected(self):
+        image = 'immortalwrt-goldmont-plus-x86-64-combined-efi.img.gz'
+        def release(tag, names, draft=False):
+            return {'tag_name': tag, 'draft': draft, 'assets': [{'name': n} for n in names]}
+        releases = [
+            release('ImmortalWrt_202612200900_123abcd', [image]),
+            release('ImmortalWrt_202612190900_123abcd', [image, 'sha256sums']),
+            release('ImmortalWrt_202612210900_123abcd', [image, 'sha256sums'], draft=True),
+            release('ImmortalWrt_202612180900_123abcd', [image, 'sha256sums']),
+            release('ImmortalWrt_generic_202612220900_123abcd', [image, 'sha256sums']),
+        ]
+        fixture = Path(self.tmp.name) / 'releases.json'
+        fixture.write_text(json.dumps(releases))
+        self.release.write_text("DISTRIB_VARIANT='goldmont-plus-x86-64'\n")
+        mock = Path(self.tmp.name) / 'jsonfilter'
+        mock.write_text('''#!/usr/bin/env python3
+import json, re, sys
+args = sys.argv[1:]
+with open(args[args.index('-i') + 1]) as f: data = json.load(f)
+expr = args[args.index('-e') + 1]
+if re.fullmatch(r'@\\[\\d+\\]', expr):
+    index = int(expr[2:-1])
+    if index < len(data): print(json.dumps(data[index]))
+elif expr == '@.assets[*].name':
+    for asset in data.get('assets', []): print(asset['name'])
+elif expr.startswith('@.'):
+    value = data.get(expr[2:])
+    if value is not None: print(str(value).lower() if isinstance(value, bool) else value)
+''')
+        mock.chmod(0o755)
+        command = '''
+githubRepo() { REPO_SLUG=owner/repo; }
+curl() { while [ "$1" != -o ]; do shift; done; cp "$FIXTURE" "$2"; }
+fetchRelease && jsonfilter -i "$REL_JSON" -e '@.tag_name'
+'''
+        env = {**os.environ, 'LIBRARY': str(self.library), 'FIXTURE': str(fixture),
+               'PATH': self.tmp.name + ':' + os.environ['PATH']}
+        result = subprocess.run(['bash', '-c', 'source "$LIBRARY"\n' + command],
+                                env=env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.strip(), 'ImmortalWrt_202612190900_123abcd')
 
 
 if __name__ == '__main__':

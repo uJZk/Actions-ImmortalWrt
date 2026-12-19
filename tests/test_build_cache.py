@@ -17,6 +17,9 @@ def step_script(name, next_name):
 
 
 class CacheTests(unittest.TestCase):
+    def test_workflow_does_not_export_openwrt_package_variant(self):
+        self.assertNotRegex(WORKFLOW, r'\bBUILD_VARIANT\b')
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -50,7 +53,7 @@ class CacheTests(unittest.TestCase):
                                f'CONFIG_TARGET_OPTIMIZATION="-O2 -pipe -march={arch}"\n')
         result = subprocess.run(['bash', '-e', '-o', 'pipefail'], input=self.script,
                                 cwd=self.path, capture_output=True, text=True,
-                                env={**self.env, 'BUILD_VARIANT': variant, 'NOCACHE': nocache,
+                                env={**self.env, 'FIRMWARE_VARIANT': variant, 'NOCACHE': nocache,
                                      'GITHUB_RUN_ATTEMPT': attempt})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return dict(line.split('=', 1) for line in self.envfile.read_text().splitlines())

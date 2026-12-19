@@ -7,12 +7,14 @@ readonly LOG_MAIN='/tmp/easyupdatemain.log'
 readonly LOG_DL='/tmp/easyupdate.log'
 readonly LOG_FLASH='/tmp/easyupdate-flash.log'
 readonly REL_JSON="/tmp/easyupdate-release-${BASHPID}.json"
+readonly REL_LIST="/tmp/easyupdate-releases-${BASHPID}.json"
+readonly REL_CANDIDATE="/tmp/easyupdate-candidate-${BASHPID}.json"
 readonly LOCK_FILE='/var/lock/easyupdate.lock'
 readonly LOG_MAX=262144
 
 # Reuse release metadata only within this invocation. A shared /tmp file can
 # make later runs compare against an outdated release indefinitely.
-trap 'rm -f "$REL_JSON"' EXIT
+trap 'rm -f "$REL_JSON" "$REL_LIST" "$REL_CANDIDATE"' EXIT
 
 # Release assets carry no version in their filename, so a stale image plus its
 # stale sha256sums verify against each other and flash as if current. Every
@@ -39,7 +41,6 @@ readonly MIN_SPEED=51200
 readonly MIN_SPEED_TIME=30
 
 file=''
-VERIFIED_FILE=''
 REPO_SLUG=''
 
 function writeLog() {
@@ -108,17 +109,38 @@ function githubRepo() {
 	return 0
 }
 
-# One API call per run; unauthenticated api.github.com is rate-limited per IP.
-# A failure here must be loud -- treating it as "up to date" makes a router
-# stop updating with nothing to see.
+# The legacy updater uses releases/latest and cannot distinguish CPU variants.
+# Only this variant-aware updater reads prereleases, so migration builds remain
+# invisible to the legacy updater. Select the newest release with this variant
+# and its checksum asset.
 function fetchRelease() {
 	[ -s "$REL_JSON" ] && return 0
+	local variant index=0 tag timestamp best=''
+	variant=$(getVariant) || return 1
 	githubRepo || return 1
 	if ! curl -fsSL --retry 3 --retry-delay 5 --connect-timeout 15 -m 120 \
-		-o "$REL_JSON" "https://api.github.com/repos/$REPO_SLUG/releases/latest" ||
-		[ ! -s "$REL_JSON" ]; then
-		rm -f "$REL_JSON"
-		writeLog "Cannot read the latest release from github(读取云端release失败):$REPO_SLUG"
+		-o "$REL_LIST" "https://api.github.com/repos/$REPO_SLUG/releases?per_page=100" ||
+		[ ! -s "$REL_LIST" ]; then
+		rm -f "$REL_LIST"
+		writeLog "Cannot read releases from github(读取云端release失败):$REPO_SLUG" >&2
+		return 1
+	fi
+	while [ "$index" -lt 100 ]; do
+		jsonfilter -i "$REL_LIST" -e "@[$index]" >"$REL_CANDIDATE" 2>/dev/null
+		[ -s "$REL_CANDIDATE" ] || break
+		index=$((index + 1))
+		tag=$(jsonfilter -i "$REL_CANDIDATE" -e '@.tag_name')
+		[[ "$tag" =~ ^ImmortalWrt_([0-9]{12})_([0-9a-f]{7,40})$ ]] || continue
+		timestamp="${BASH_REMATCH[1]}"
+		[ "$(jsonfilter -i "$REL_CANDIDATE" -e '@.draft')" = false ] || continue
+		if [ -n "$best" ] && ! [[ "$timestamp" > "$best" ]]; then continue; fi
+		jsonfilter -i "$REL_CANDIDATE" -e '@.assets[*].name' | selectFirmwareUrl "immortalwrt-${variant}-combined-efi.img.gz" >/dev/null || continue
+		jsonfilter -i "$REL_CANDIDATE" -e '@.assets[*].name' | selectFirmwareUrl sha256sums >/dev/null || continue
+		cp "$REL_CANDIDATE" "$REL_JSON" || return 1
+		best="$timestamp"
+	done
+	if [ -z "$best" ]; then
+		writeLog "No complete release for firmware variant(没有适用于此设备的完整固件):$variant" >&2
 		return 1
 	fi
 	return 0
@@ -258,7 +280,7 @@ function downCloudVer() {
 }
 
 function checkSha() {
-	local target="${1:-$file}" path line
+	local target="${1:-$file}" path hash
 	if [ -z "$target" ]; then
 		for path in /tmp/*; do
 			case "${path##*/}" in
@@ -275,15 +297,15 @@ function checkSha() {
 		writeLog "Firmware or its sha256sums is missing(固件或校验文件缺失):$target"
 		return 1
 	fi
-	line=$(grep -F -- "$target" "/tmp/$target-sha256")
-	if [ "$(printf '%s' "$line" | grep -c '')" -ne 1 ]; then
+	# Never let sha256sum check a similarly named file or an arbitrary path.
+	hash=$(awk -v name="$target" 'NF == 2 && ($2 == name || $2 == "*" name) { print $1 }' "/tmp/$target-sha256")
+	if ! [[ "$hash" =~ ^[[:xdigit:]]{64}$ ]]; then
 		writeLog "No unique checksum line for the firmware(校验文件里没有唯一匹配行):$target"
 		return 1
 	fi
-	if ! (cd /tmp && printf '%s\n' "$line" | sha256sum -c -); then
+	if ! (cd /tmp && printf '%s  %s\n' "$hash" "$target" | sha256sum -c -); then
 		return 1
 	fi
-	VERIFIED_FILE="$target"
 	return 0
 }
 
@@ -303,14 +325,12 @@ function flashFirmware() {
 		writeLog "Firmware not found(找不到固件):/tmp/$target"
 		return 1
 	fi
-	if [ "$VERIFIED_FILE" != "$target" ]; then
-		writeLog 'Verify the firmware before flashing(刷写前校验固件)'
-		if ! checkSha "$target" >/dev/null 2>&1; then
-			writeLog 'Check error, refusing to flash(校验出错，拒绝刷写)'
-			return 1
-		fi
-		writeLog 'Check completes(检查完成)'
+	writeLog 'Verify the firmware before flashing(刷写前校验固件)'
+	if ! checkSha "$target" >/dev/null 2>&1; then
+		writeLog 'Check error, refusing to flash(校验出错，拒绝刷写)'
+		return 1
 	fi
+	writeLog 'Check completes(检查完成)'
 	writeLog "Start flash firmware, log output in $LOG_FLASH(开始刷写固件，日志输出在$LOG_FLASH)"
 	# Detach from the terminal: losing the ssh session mid-sysupgrade bricks
 	# the box.
@@ -350,8 +370,7 @@ function updateCloud() {
 
 	writeLog 'Need to be updated(需要更新)'
 	downCloudVer || return 1
-	# downCloudVer returns 0 only after checkSha passed; flashFirmware
-	# re-verifies anything it was not handed verified.
+	# downCloudVer verifies the download; flashFirmware verifies it again.
 	writeLog 'Prepare flash firmware(准备刷写固件)'
 	flashFirmware
 }

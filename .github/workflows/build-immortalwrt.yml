@@ -56,7 +56,7 @@ on:
         required: false
         default: '.config'
       kernel_config:
-        description: "Custom kernel build config (the version in the filename is rewritten to the source tree's kernel version)"
+        description: 'Custom kernel config fragment (merged onto the upstream target config)'
         required: false
         default: 'config-6.18'
       artifact:
@@ -169,7 +169,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     env:
-      BUILD_VARIANT: ${{ matrix.variant }}
+      FIRMWARE_VARIANT: ${{ matrix.variant }}
       PINNED_SOURCE_REV: ${{ needs.prepare.outputs.revision }}
       PINNED_SOURCE_REPO: ${{ needs.prepare.outputs.repo }}
       BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
@@ -270,12 +270,12 @@ jobs:
     - name: Generate variant configuration
       run: |
         [ -f "$BUILD_CONFIG" ] || { echo "::error::missing build config: $BUILD_CONFIG"; exit 1; }
-        case "$BUILD_VARIANT" in
+        case "$FIRMWARE_VARIANT" in
           goldmont-plus-x86-64) arch=x86-64-v2 ;;
           tigerlake-x86-64) arch=x86-64-v4 ;;
-          *) echo "::error::unknown variant: $BUILD_VARIANT"; exit 1 ;;
+          *) echo "::error::unknown variant: $FIRMWARE_VARIANT"; exit 1 ;;
         esac
-        fragment="configs/cpu/${BUILD_VARIANT}.config"
+        fragment="configs/cpu/${FIRMWARE_VARIANT}.config"
         [ "$(cat "$fragment")" = "CONFIG_TARGET_OPTIMIZATION=\"-O2 -pipe -march=$arch\"" ] || {
           echo "::error::invalid CPU configuration: $fragment"; exit 1;
         }
@@ -417,12 +417,12 @@ jobs:
           dl_restore=""
         fi
         {
-          echo "TC_KEY=toolchain-v2-${TARGET_ID}-${BUILD_VARIANT}-${tc}"
-          echo "CC_KEY=ccache-v2-${TARGET_ID}-${BUILD_VARIANT}-${tc}"
+          echo "TC_KEY=toolchain-v2-${TARGET_ID}-${FIRMWARE_VARIANT}-${tc}"
+          echo "CC_KEY=ccache-v2-${TARGET_ID}-${FIRMWARE_VARIANT}-${tc}"
           echo "DL_KEY=dl-${TARGET_ID}-${cfg}-${dl_period}"
           echo "DL_RESTORE=${dl_restore}"
         } >> "$GITHUB_ENV"
-        echo "toolchain key = toolchain-v2-${TARGET_ID}-${BUILD_VARIANT}-${tc}"
+        echo "toolchain key = toolchain-v2-${TARGET_ID}-${FIRMWARE_VARIANT}-${tc}"
 
     - name: Cache toolchain
       id: tc-cache
@@ -491,7 +491,7 @@ jobs:
       run: |
         [ -e files ] && mv files openwrt/files
         [ -e "$BUILD_CONFIG" ] && mv "$BUILD_CONFIG" openwrt/.config
-        if [ -e "$KERNEL_CONFIG" ]; then
+        if [ -f "$KERNEL_CONFIG" ]; then
           if [ -z "$TARGET_BOARD" ] || [ ! -d "openwrt/target/linux/$TARGET_BOARD" ]; then
             echo "::error::target/linux/$TARGET_BOARD does not exist, nowhere to put the kernel config"; exit 1
           fi
@@ -504,23 +504,23 @@ jobs:
             v=$(sed -nE 's/^KERNEL_PATCHVER[[:space:]]*[:?+]?=[[:space:]]*([0-9.]+).*$/\1/p' "$mk" | head -n1)
             if [ -n "$v" ]; then kver="$v"; break; fi
           done
-          dst="$KERNEL_CONFIG"
-          if [ -n "$kver" ]; then
-            dst="config-$kver"
-            if [ "$dst" != "$KERNEL_CONFIG" ]; then
-              echo "::warning::source kernel is $kver, applying $KERNEL_CONFIG as $dst -- review the kernel symbols"
-            fi
+          [ -n "$kver" ] || { echo '::error::cannot resolve the source kernel version'; exit 1; }
+          dst="config-$kver"
+          if [ "$dst" != "${KERNEL_CONFIG##*/}" ]; then
+            echo "::warning::source kernel is $kver, applying $KERNEL_CONFIG to $dst -- review the fragment"
           fi
-          # Must land in the subtarget directory. Kernel configs merge in the
-          # order generic -> board -> subtarget and the last file wins
-          # unconditionally (kconfig.pl's '+' is a plain assignment), so at
-          # board level every symbol the upstream subtarget file also sets
-          # silently overrides this one.
+          # Merge after the upstream subtarget config: board-level settings
+          # would be overwritten by a later subtarget config.
           dstdir="openwrt/target/linux/$TARGET_BOARD"
           [ -n "$TARGET_SUBTARGET" ] && [ -d "$dstdir/$TARGET_SUBTARGET" ] \
             && dstdir="$dstdir/$TARGET_SUBTARGET"
-          mv "$KERNEL_CONFIG" "$dstdir/$dst"
-          echo "kernel config -> ${dstdir#openwrt/}/$dst"
+          [ -f "$dstdir/$dst" ] || { echo "::error::upstream kernel config is missing: $dstdir/$dst"; exit 1; }
+          python3 scripts/merge-kernel-config.py --tool openwrt/scripts/kconfig.pl \
+            --base "$dstdir/$dst" --fragment "$KERNEL_CONFIG"
+          echo "kernel fragment merged into ${dstdir#openwrt/}/$dst"
+        else
+          echo "::error::kernel config fragment is missing: $KERNEL_CONFIG"
+          exit 1
         fi
         [ -f "$AFTER_FEED_SH" ] || { echo "::error::$AFTER_FEED_SH is missing"; exit 1; }
         chmod +x "$AFTER_FEED_SH"
@@ -551,7 +551,7 @@ jobs:
         cat >> /etc/openwrt_release <<'REL'
         DISTRIB_GITHUB='${{ github.server_url }}/${{ github.repository }}'
         DISTRIB_VERSIONS='${BUILD_TIME}_${BUILD_NUMBER}'
-        DISTRIB_VARIANT='${BUILD_VARIANT}'
+        DISTRIB_VARIANT='${FIRMWARE_VARIANT}'
         REL
         exit 0
         EOF
@@ -584,7 +584,7 @@ jobs:
         # shellcheck disable=SC2016 # single quotes are intentional: expand inside the su subshell, not here
         su -m buildbot -c 'export HOME=/mnt/buildhome; cd "$GITHUB_WORKSPACE/openwrt" && make defconfig && make download -j$(($(nproc)*4))'
         cd openwrt
-        case "$BUILD_VARIANT" in
+        case "$FIRMWARE_VARIANT" in
           goldmont-plus-x86-64) arch=x86-64-v2 ;;
           tigerlake-x86-64) arch=x86-64-v4 ;;
         esac
@@ -604,7 +604,7 @@ jobs:
     # Only one selected variant saves the shared source cache, so parallel
     # jobs do not compete to create the same immutable cache key.
     - name: Save shared source downloads
-      if: env.BUILD_VARIANT == env.CACHE_WRITER && steps.dl-cache.outputs.cache-hit != 'true'
+      if: env.FIRMWARE_VARIANT == env.CACHE_WRITER && steps.dl-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@main
       with:
         path: openwrt/dl
@@ -659,6 +659,7 @@ jobs:
           cd "$GITHUB_WORKSPACE/openwrt"
           make -j$(nproc)
         '
+        python3 scripts/verify-kernel-config.py --build-root openwrt --openwrt-config openwrt/.config
         echo "status=success" >> "$GITHUB_OUTPUT"
 
     - name: Report compiler cache statistics
@@ -675,7 +676,7 @@ jobs:
       uses: actions/upload-artifact@main
       if: failure() && steps.compile.conclusion == 'failure'
       with:
-        name: build-logs_${{ env.BUILD_VARIANT }}_${{ env.BUILD_TIME }}_${{ env.BUILD_NUMBER }}_${{ github.run_attempt }}
+        name: build-logs_${{ env.FIRMWARE_VARIANT }}_${{ env.BUILD_TIME }}_${{ env.BUILD_NUMBER }}_${{ github.run_attempt }}
         path: |
           openwrt/logs
           openwrt/.config
@@ -692,7 +693,7 @@ jobs:
       uses: actions/upload-artifact@main
       if: steps.compile.outputs.status == 'success' && env.KEEP_BINDIR == 'true' && !cancelled()
       with:
-        name: ${{ env.FIRMWARE_NAME }}_bin_${{ env.BUILD_VARIANT }}_${{ env.BUILD_TIME }}_${{ env.BUILD_NUMBER }}
+        name: ${{ env.FIRMWARE_NAME }}_bin_${{ env.FIRMWARE_VARIANT }}_${{ env.BUILD_TIME }}_${{ env.BUILD_NUMBER }}
         path: openwrt/bin
         compression-level: 0      # contents are already gz/zst; recompressing burns CPU for nothing
         retention-days: 30
@@ -722,7 +723,7 @@ jobs:
         shopt -s nullglob
         images=(openwrt/bin/targets/*/*/*-erofs-combined-efi.img.gz)
         [ "${#images[@]}" -eq 1 ] || { echo '::error::expected exactly one EFI EROFS image'; exit 1; }
-        image="immortalwrt-${BUILD_VARIANT}-combined-efi.img.gz"
+        image="immortalwrt-${FIRMWARE_VARIANT}-combined-efi.img.gz"
         cp "${images[0]}" "$GITHUB_WORKSPACE/firmware/$image"
         for item in openwrt/bin/targets/*/*/{config.buildinfo,feeds.buildinfo,version.buildinfo,*.manifest}; do
           [ ! -f "$item" ] || cp "$item" "$GITHUB_WORKSPACE/firmware/"

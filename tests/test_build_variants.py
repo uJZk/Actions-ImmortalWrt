@@ -101,7 +101,7 @@ class BuildVariantTests(unittest.TestCase):
         result = subprocess.run(['bash', '-e', '-o', 'pipefail'], input=self.organize_script,
                                 cwd=self.work, text=True, capture_output=True,
                                 env={**os.environ, 'GITHUB_WORKSPACE': str(self.work),
-                                     'GITHUB_OUTPUT': str(output), 'BUILD_VARIANT': VARIANTS[0]})
+                                     'GITHUB_OUTPUT': str(output), 'FIRMWARE_VARIANT': VARIANTS[0]})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         artifact = self.work / 'firmware'
         for name in ('immortalwrt-goldmont-plus-x86-64-combined-efi.img.gz', 'sha256sums', 'build.config',
