@@ -85,6 +85,10 @@ These constraints can fail silently; check them when changing the build recipe.
   The default CPU frequency governor is `performance`; `intel_pstate` in active mode
   uses its own policy with the same name. Runtime services or preserved settings can
   override these defaults, and firmware controls the processor's behavior.
+  Enabling framebuffer support also makes `FB_VESA` visible. It must remain explicitly
+  disabled in the fragment: otherwise kernel `syncconfig` prompts for this missing option
+  and a noninteractive firmware build fails. An `olddefconfig` comparison alone silently
+  fills the default and cannot detect this problem.
 
 - **The upstream kernel config filename is derived, not hardcoded.** "Resolve build target"
   reads `CONFIG_TARGET_BOARD`/`CONFIG_TARGET_SUBTARGET` from `.config`; "Load custom
