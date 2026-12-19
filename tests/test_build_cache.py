@@ -56,25 +56,25 @@ class CacheTests(unittest.TestCase):
         return dict(line.split('=', 1) for line in self.envfile.read_text().splitlines())
 
     def test_two_variants_share_source_cache_but_not_compiler_caches(self):
-        v2 = self.keys('intel-x86-64-v2', 'x86-64-v2')
-        v4 = self.keys('intel-x86-64-v4', 'x86-64-v4')
+        v2 = self.keys('goldmont-plus-x86-64', 'x86-64-v2')
+        v4 = self.keys('tigerlake-x86-64', 'x86-64-v4')
         self.assertEqual(v2['DL_KEY'], v4['DL_KEY'])
         self.assertEqual(v2['DL_RESTORE'], v4['DL_RESTORE'])
         self.assertNotEqual(v2['TC_KEY'], v4['TC_KEY'])
         self.assertNotEqual(v2['CC_KEY'], v4['CC_KEY'])
 
     def test_no_cache_reruns_do_not_restore_previous_attempt(self):
-        first = self.keys('intel-x86-64-v2', 'x86-64-v2', 'true', '1')
-        rerun = self.keys('intel-x86-64-v2', 'x86-64-v2', 'true', '2')
+        first = self.keys('goldmont-plus-x86-64', 'x86-64-v2', 'true', '1')
+        rerun = self.keys('goldmont-plus-x86-64', 'x86-64-v2', 'true', '2')
         self.assertEqual(first['DL_RESTORE'], '')
         self.assertEqual(rerun['DL_RESTORE'], '')
         for key in ('TC_KEY', 'CC_KEY', 'DL_KEY'):
             self.assertNotEqual(first[key], rerun[key])
 
     def test_build_system_change_invalidates_toolchain_cache(self):
-        before = self.keys('intel-x86-64-v2', 'x86-64-v2')
+        before = self.keys('goldmont-plus-x86-64', 'x86-64-v2')
         (self.tree / 'include/Makefile').write_text('changed\n')
-        after = self.keys('intel-x86-64-v2', 'x86-64-v2')
+        after = self.keys('goldmont-plus-x86-64', 'x86-64-v2')
         self.assertNotEqual(before['TC_KEY'], after['TC_KEY'])
         self.assertEqual(before['DL_KEY'], after['DL_KEY'])
 

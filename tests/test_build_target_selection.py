@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = (ROOT / '.github/workflows/build-immortalwrt.yml').read_text()
 STEP = WORKFLOW.split('    - name: Resolve one source revision for both variants\n', 1)[1].split('\n  build:\n', 1)[0]
 SCRIPT = textwrap.dedent(STEP.split('      run: |\n', 1)[1])
-V2 = {'variant': 'intel-x86-64-v2', 'artifact_prefix': 'firmware-intel-x86-64-v2'}
-V4 = {'variant': 'intel-x86-64-v4', 'artifact_prefix': 'ImmortalWrt_tigerlake-x86-64'}
+V2 = {'variant': 'goldmont-plus-x86-64', 'artifact_prefix': 'ImmortalWrt_goldmont-plus-x86-64'}
+V4 = {'variant': 'tigerlake-x86-64', 'artifact_prefix': 'ImmortalWrt_tigerlake-x86-64'}
 
 
 class TargetSelectionTests(unittest.TestCase):

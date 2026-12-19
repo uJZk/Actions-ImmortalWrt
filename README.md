@@ -70,12 +70,13 @@ queue time, cold caches and GitHub's concurrency limit affect elapsed time. The
 variants isolate toolchain and compiler caches, but share a weekly download
 cache snapshot. The build log reports per-compile ccache statistics. Caches
 compete for the repository's available quota, so eviction can cause cold builds.
-Each artifact includes its image, checksum, final configuration and
-build information. The v4 artifact is named `ImmortalWrt_tigerlake-x86-64_<version>`;
-its build still uses the `x86-64-v4` instruction set baseline. Release publication checks that both builds succeeded and
-that their feed revisions agree; it then packages both images with one checksum
-file. Failed builds retain separate logs for seven days. The `intel` name marks
-this project's variant; the x86-64 ISA levels are not exclusive to Intel CPUs.
+Each artifact includes its image, checksum, final configuration and build
+information. Their names are `ImmortalWrt_goldmont-plus-x86-64_<version>` and
+`ImmortalWrt_tigerlake-x86-64_<version>`, using the x86-64-v2 and x86-64-v4
+instruction set baselines respectively. These names do not imply `-mtune` is
+enabled. Release publication checks that both builds succeeded and that their
+feed revisions agree; it then packages both images with one checksum file.
+Failed builds retain separate logs for seven days.
 
 **OTA migration:** existing images run an updater that cannot distinguish the
 variants. New dual-variant releases are therefore prereleases and do not become

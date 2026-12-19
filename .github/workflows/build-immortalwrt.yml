@@ -130,14 +130,14 @@ jobs:
         case "$publish" in true|false) ;; *) echo '::error::release must be true or false'; exit 1 ;; esac
         case "$goldmont_plus,$tigerlake" in
           true,true)
-            matrix='{"include":[{"variant":"intel-x86-64-v2","artifact_prefix":"firmware-intel-x86-64-v2"},{"variant":"intel-x86-64-v4","artifact_prefix":"ImmortalWrt_tigerlake-x86-64"}]}'
-            cache_writer=intel-x86-64-v2 ;;
+            matrix='{"include":[{"variant":"goldmont-plus-x86-64","artifact_prefix":"ImmortalWrt_goldmont-plus-x86-64"},{"variant":"tigerlake-x86-64","artifact_prefix":"ImmortalWrt_tigerlake-x86-64"}]}'
+            cache_writer='goldmont-plus-x86-64' ;;
           true,false)
-            matrix='{"include":[{"variant":"intel-x86-64-v2","artifact_prefix":"firmware-intel-x86-64-v2"}]}'
-            cache_writer=intel-x86-64-v2 ;;
+            matrix='{"include":[{"variant":"goldmont-plus-x86-64","artifact_prefix":"ImmortalWrt_goldmont-plus-x86-64"}]}'
+            cache_writer='goldmont-plus-x86-64' ;;
           false,true)
-            matrix='{"include":[{"variant":"intel-x86-64-v4","artifact_prefix":"ImmortalWrt_tigerlake-x86-64"}]}'
-            cache_writer=intel-x86-64-v4 ;;
+            matrix='{"include":[{"variant":"tigerlake-x86-64","artifact_prefix":"ImmortalWrt_tigerlake-x86-64"}]}'
+            cache_writer='tigerlake-x86-64' ;;
           false,false) echo '::error::select at least one firmware target'; exit 1 ;;
           *) echo '::error::build_goldmont-plus and build_tigerlake must be true or false'; exit 1 ;;
         esac
@@ -271,8 +271,8 @@ jobs:
       run: |
         [ -f "$BUILD_CONFIG" ] || { echo "::error::missing build config: $BUILD_CONFIG"; exit 1; }
         case "$BUILD_VARIANT" in
-          intel-x86-64-v2) arch=x86-64-v2 ;;
-          intel-x86-64-v4) arch=x86-64-v4 ;;
+          goldmont-plus-x86-64) arch=x86-64-v2 ;;
+          tigerlake-x86-64) arch=x86-64-v4 ;;
           *) echo "::error::unknown variant: $BUILD_VARIANT"; exit 1 ;;
         esac
         fragment="configs/cpu/${BUILD_VARIANT}.config"
@@ -585,8 +585,8 @@ jobs:
         su -m buildbot -c 'export HOME=/mnt/buildhome; cd "$GITHUB_WORKSPACE/openwrt" && make defconfig && make download -j$(($(nproc)*4))'
         cd openwrt
         case "$BUILD_VARIANT" in
-          intel-x86-64-v2) arch=x86-64-v2 ;;
-          intel-x86-64-v4) arch=x86-64-v4 ;;
+          goldmont-plus-x86-64) arch=x86-64-v2 ;;
+          tigerlake-x86-64) arch=x86-64-v4 ;;
         esac
         grep -Fx "CONFIG_TARGET_OPTIMIZATION=\"-O2 -pipe -march=$arch\"" .config || { echo '::error::target optimization did not survive defconfig'; exit 1; }
         grep -Fx 'CONFIG_PACKAGE_kmod-igc=y' .config || { echo '::error::Intel I225-V igc driver was not selected'; exit 1; }
@@ -753,13 +753,13 @@ jobs:
     - name: Download v2 firmware artifact
       uses: actions/download-artifact@main
       with:
-        name: firmware-intel-x86-64-v2_${{ needs.prepare.outputs.build_time }}_${{ needs.prepare.outputs.build_number }}
-        path: firmware/firmware-intel-x86-64-v2_${{ needs.prepare.outputs.build_time }}_${{ needs.prepare.outputs.build_number }}
+        name: ImmortalWrt_goldmont-plus-x86-64_${{ needs.prepare.outputs.build_time }}_${{ needs.prepare.outputs.build_number }}
+        path: firmware/ImmortalWrt_goldmont-plus-x86-64_${{ needs.prepare.outputs.build_time }}_${{ needs.prepare.outputs.build_number }}
     - name: Download Tiger Lake firmware artifact
       uses: actions/download-artifact@main
       with:
         name: ImmortalWrt_tigerlake-x86-64_${{ needs.prepare.outputs.build_time }}_${{ needs.prepare.outputs.build_number }}
-        path: firmware/firmware-intel-x86-64-v4_${{ needs.prepare.outputs.build_time }}_${{ needs.prepare.outputs.build_number }}
+        path: firmware/ImmortalWrt_tigerlake-x86-64_${{ needs.prepare.outputs.build_time }}_${{ needs.prepare.outputs.build_number }}
     - name: Prepare release files
       env:
         BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
@@ -767,17 +767,17 @@ jobs:
       run: |
         mkdir release
         version="${BUILD_TIME}_${BUILD_NUMBER}"
-        left="firmware/firmware-intel-x86-64-v2_$version"
-        right="firmware/firmware-intel-x86-64-v4_$version"
+        left="firmware/ImmortalWrt_goldmont-plus-x86-64_$version"
+        right="firmware/ImmortalWrt_tigerlake-x86-64_$version"
         for metadata in feeds.buildinfo version.buildinfo luci-app-podman.commit; do
           if ! test -s "$left/$metadata" || ! cmp "$left/$metadata" "$right/$metadata"; then
             echo "::error::$metadata is missing or differs between builds"; exit 1
           fi
           cp "$left/$metadata" release/
         done
-        for variant in intel-x86-64-v2 intel-x86-64-v4; do
+        for variant in goldmont-plus-x86-64 tigerlake-x86-64; do
           image="immortalwrt-${variant}-combined-efi.img.gz"
-          directory="firmware/firmware-${variant}_$version"
+          directory="firmware/ImmortalWrt_${variant}_$version"
           test -f "$directory/$image" || { echo "::error::missing $image"; exit 1; }
           (cd "$directory" && sha256sum -c sha256sums)
           cp "$directory/$image" release/

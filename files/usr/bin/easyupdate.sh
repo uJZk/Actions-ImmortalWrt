@@ -150,7 +150,7 @@ function getVariant() {
 	local variant
 	variant=$(sed -n "s/^DISTRIB_VARIANT='\([^']*\)'$/\1/p" /etc/openwrt_release)
 	case "$variant" in
-		intel-x86-64-v2|intel-x86-64-v4) printf '%s\n' "$variant" ;;
+		goldmont-plus-x86-64|tigerlake-x86-64) printf '%s\n' "$variant" ;;
 		*) writeLog 'Missing or unsupported firmware variant; refusing update(固件变体缺失或不受支持，拒绝更新)' >&2; return 1 ;;
 	esac
 }

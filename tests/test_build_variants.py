@@ -10,7 +10,7 @@ import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
-VARIANTS = ('intel-x86-64-v2', 'intel-x86-64-v4')
+VARIANTS = ('goldmont-plus-x86-64', 'tigerlake-x86-64')
 VERSION = '202612170814_123abcd'
 
 
@@ -25,7 +25,7 @@ class BuildVariantTests(unittest.TestCase):
         block = workflow.split('    - name: Organize firmware artifact\n', 1)[1].split('    - name: Upload firmware artifact\n', 1)[0]
         self.organize_script = textwrap.dedent(block.split('      run: |\n', 1)[1])
         for variant in VARIANTS:
-            directory = self.work / 'firmware' / f'firmware-{variant}_{VERSION}'
+            directory = self.work / 'firmware' / f'ImmortalWrt_{variant}_{VERSION}'
             directory.mkdir(parents=True)
             name = f'immortalwrt-{variant}-combined-efi.img.gz'
             contents = variant.encode()
@@ -55,8 +55,8 @@ class BuildVariantTests(unittest.TestCase):
     def test_missing_image_or_different_feed_refuses_release(self):
         for kind in ('missing', 'feed', 'podman', 'bad_checksum'):
             with self.subTest(kind=kind):
-                directory = self.work / 'firmware' / f'firmware-intel-x86-64-v4_{VERSION}'
-                target = {'missing': 'immortalwrt-intel-x86-64-v4-combined-efi.img.gz',
+                directory = self.work / 'firmware' / f'ImmortalWrt_tigerlake-x86-64_{VERSION}'
+                target = {'missing': 'immortalwrt-tigerlake-x86-64-combined-efi.img.gz',
                           'feed': 'feeds.buildinfo', 'podman': 'luci-app-podman.commit',
                           'bad_checksum': 'sha256sums'}[kind]
                 path = directory / target
@@ -104,7 +104,7 @@ class BuildVariantTests(unittest.TestCase):
                                      'GITHUB_OUTPUT': str(output), 'BUILD_VARIANT': VARIANTS[0]})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         artifact = self.work / 'firmware'
-        for name in ('immortalwrt-intel-x86-64-v2-combined-efi.img.gz', 'sha256sums', 'build.config',
+        for name in ('immortalwrt-goldmont-plus-x86-64-combined-efi.img.gz', 'sha256sums', 'build.config',
                      'config.buildinfo', 'feeds.buildinfo', 'version.buildinfo', 'generic.manifest',
                      'luci-app-podman.commit'):
             self.assertTrue((artifact / name).is_file(), name)
