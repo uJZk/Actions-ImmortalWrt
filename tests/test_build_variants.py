@@ -23,6 +23,7 @@ class BuildVariantTests(unittest.TestCase):
         block = workflow.split('    - name: Prepare release files\n', 1)[1].split('    # Existing deployed updaters', 1)[0]
         self.release_script = textwrap.dedent(block.split('      run: |\n', 1)[1])
         block = workflow.split('    - name: Organize firmware artifact\n', 1)[1].split('    - name: Upload firmware artifact\n', 1)[0]
+        self.assertIn('      shell: bash\n', block)
         self.organize_script = textwrap.dedent(block.split('      run: |\n', 1)[1])
         for variant in VARIANTS:
             directory = self.work / 'firmware' / f'ImmortalWrt_{variant}_{VERSION}'

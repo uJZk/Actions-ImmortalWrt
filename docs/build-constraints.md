@@ -54,6 +54,13 @@ These constraints can fail silently; check them when changing the build recipe.
   `build_dir/host/<pkg>-<ver>/` -- which is why a `restore-keys` fallback on `staging_dir`
   alone buys nothing.
 
+- **Save compiler caches after a successful compile, before firmware packaging.** Both
+  restores use `actions/cache/restore` and explicit saves run after the compiled kernel
+  config is verified. A later artifact failure must not discard the toolchain and ccache.
+  The container's default shell is `sh`; the artifact organizer uses Bash arrays and must
+  explicitly select `shell: bash`. If organizing or uploading fails, a separate recovery
+  artifact preserves the raw combined EFI image and target metadata for seven days.
+
 - **Never put a bare `RELEASE`, `VERSION`, `PACKAGE`, or `PREFIX` in the build steps'
   environment.** Autoconf ships a `GNUmakefile` (which GNU make prefers over `Makefile`)
   including gnulib's `maint.mk`, which does

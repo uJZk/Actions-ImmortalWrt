@@ -426,7 +426,7 @@ jobs:
 
     - name: Cache toolchain
       id: tc-cache
-      uses: actions/cache@main
+      uses: actions/cache/restore@main
       with:
         path: |
           openwrt/staging_dir/host*
@@ -434,7 +434,7 @@ jobs:
         key: ${{ env.TC_KEY }}      # no restore-keys: skip the rebuild only on an exact content match
 
     - name: Cache ccache
-      uses: actions/cache@main
+      uses: actions/cache/restore@main
       with:
         path: openwrt/.ccache
         key: ${{ env.CC_KEY }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -662,6 +662,24 @@ jobs:
         python3 scripts/verify-kernel-config.py --build-root openwrt --openwrt-config openwrt/.config
         echo "status=success" >> "$GITHUB_OUTPUT"
 
+    # Save after compilation, before artifact handling: a later packaging error
+    # must not discard several hours of otherwise valid toolchain work.
+    - name: Save toolchain cache
+      if: steps.compile.outputs.status == 'success' && steps.tc-cache.outputs.cache-hit != 'true' && !cancelled()
+      uses: actions/cache/save@main
+      with:
+        path: |
+          openwrt/staging_dir/host*
+          openwrt/staging_dir/tool*
+        key: ${{ env.TC_KEY }}
+
+    - name: Save ccache
+      if: steps.compile.outputs.status == 'success' && !cancelled()
+      uses: actions/cache/save@main
+      with:
+        path: openwrt/.ccache
+        key: ${{ env.CC_KEY }}-${{ github.run_id }}-${{ github.run_attempt }}
+
     - name: Report compiler cache statistics
       if: (!cancelled())
       run: |
@@ -718,6 +736,7 @@ jobs:
     - name: Organize firmware artifact
       id: organize
       if: steps.compile.outputs.status == 'success' && (env.ARTIFACT == 'true' || env.DO_RELEASE == 'true') && !cancelled()
+      shell: bash
       run: |
         mkdir -p "$GITHUB_WORKSPACE/firmware"
         shopt -s nullglob
@@ -734,6 +753,7 @@ jobs:
         echo 'status=success' >> "$GITHUB_OUTPUT"
 
     - name: Upload firmware artifact
+      id: firmware-upload
       uses: actions/upload-artifact@main
       if: steps.organize.outputs.status == 'success' && !cancelled()
       with:
@@ -743,6 +763,21 @@ jobs:
         retention-days: 30
         if-no-files-found: error
         overwrite: true
+
+    - name: Preserve firmware after artifact failure
+      if: failure() && steps.compile.outputs.status == 'success' && (steps.organize.conclusion == 'failure' || steps.firmware-upload.conclusion == 'failure') && !cancelled()
+      uses: actions/upload-artifact@main
+      with:
+        name: recovery_${{ env.FIRMWARE_VARIANT }}_${{ env.BUILD_TIME }}_${{ env.BUILD_NUMBER }}_${{ github.run_attempt }}
+        path: |
+          openwrt/bin/targets/*/*/*-erofs-combined-efi.img.gz
+          openwrt/bin/targets/*/*/*.manifest
+          openwrt/bin/targets/*/*/*.buildinfo
+          openwrt/.config
+        include-hidden-files: true
+        compression-level: 0
+        retention-days: 7
+        if-no-files-found: error
 
   publish:
     needs: [prepare, build]
