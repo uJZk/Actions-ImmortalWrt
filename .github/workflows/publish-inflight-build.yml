@@ -38,7 +38,10 @@ jobs:
         shopt -s nullglob
         left=(firmware/ImmortalWrt_goldmont-plus-x86-64_*)
         right=(firmware/ImmortalWrt_tigerlake-x86-64_*)
-        [ "${#left[@]}" -eq 1 ] && [ "${#right[@]}" -eq 1 ] || { echo '::error::expected exactly one artifact for each variant'; exit 1; }
+        if [ "${#left[@]}" -ne 1 ] || [ "${#right[@]}" -ne 1 ]; then
+          echo '::error::expected exactly one artifact for each variant'
+          exit 1
+        fi
         version="${left[0]#firmware/ImmortalWrt_goldmont-plus-x86-64_}"
         [[ "$version" =~ ^([0-9]{12})_([0-9a-f]{7})$ ]] || { echo '::error::invalid artifact version'; exit 1; }
         [ "${right[0]#firmware/ImmortalWrt_tigerlake-x86-64_}" = "$version" ] || { echo '::error::artifact versions differ'; exit 1; }
