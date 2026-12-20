@@ -59,7 +59,7 @@ Inputs worth knowing:
 | `branch` | `master` | ImmortalWrt's rolling branch. `latest` resolves the newest `openwrt-YY.MM` stable branch instead. |
 | `nocache` | `false` | Uses run- and attempt-specific keys and disables the `dl` fallback, so toolchain/ccache/dl genuinely miss, including on a rerun. Try this first when a result looks stale. |
 | `ssh` | `false` | Opens an upterm session on the runner for interactive debugging. |
-| `release` | `false` | Publishes both successful variants together as a prerelease; requires both build targets to be selected. |
+| `release` | `true` | Publishes both successful variants together as a prerelease. Set to `false` when selecting a single build target. |
 | `artifact` | `true` | Uploads a separate firmware artifact for each variant. Also required internally when publishing a release. |
 | `bindir` | `false` | Uploads the whole `bin/` tree plus packaged kmod/package archives. |
 | `repo`, `name`, `config`, `kernel_config`, `feeds_conf` | -- | Point the build at a different source tree or a different set of config files. |

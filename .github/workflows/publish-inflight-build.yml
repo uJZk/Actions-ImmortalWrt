@@ -1,0 +1,62 @@
+name: Publish in-flight firmware build
+
+# The already-running build was dispatched with release=false before automatic
+# releases were requested. Restrict this bridge to that exact successful run;
+# later builds publish through build-immortalwrt.yml and honor release=false.
+on:
+  workflow_run:
+    workflows: [Build ImmortalWrt]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: format('{0}', github.event.workflow_run.id) == '50564472285' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == 'ca498d521f7f0e19cb67e3223d45a809afde21cd'
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout release assembler
+      uses: actions/checkout@main
+      with:
+        persist-credentials: false
+
+    - name: Download firmware artifacts
+      uses: actions/download-artifact@main
+      with:
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        run-id: ${{ github.event.workflow_run.id }}
+        pattern: ImmortalWrt_*-x86-64_*
+        path: firmware
+        merge-multiple: false
+
+    - name: Identify matching build version
+      id: version
+      shell: bash
+      run: |
+        shopt -s nullglob
+        left=(firmware/ImmortalWrt_goldmont-plus-x86-64_*)
+        right=(firmware/ImmortalWrt_tigerlake-x86-64_*)
+        [ "${#left[@]}" -eq 1 ] && [ "${#right[@]}" -eq 1 ] || { echo '::error::expected exactly one artifact for each variant'; exit 1; }
+        version="${left[0]#firmware/ImmortalWrt_goldmont-plus-x86-64_}"
+        [[ "$version" =~ ^([0-9]{12})_([0-9a-f]{7})$ ]] || { echo '::error::invalid artifact version'; exit 1; }
+        [ "${right[0]#firmware/ImmortalWrt_tigerlake-x86-64_}" = "$version" ] || { echo '::error::artifact versions differ'; exit 1; }
+        echo "BUILD_TIME=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
+        echo "BUILD_NUMBER=${BASH_REMATCH[2]}" >> "$GITHUB_ENV"
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
+    - name: Verify and assemble release
+      run: bash scripts/assemble-release.sh
+
+    - name: Publish migration prerelease
+      uses: softprops/action-gh-release@master
+      with:
+        prerelease: true
+        files: release/*
+        name: ImmortalWrt ${{ env.BUILD_TIME }}
+        tag_name: ImmortalWrt_${{ steps.version.outputs.version }}
+        body: |
+          Contains Goldmont Plus x86-64-v2 and Tiger Lake x86-64-v4 images.
+          Built by workflow run ${{ github.event.workflow_run.html_url }}.
+          Migrate deployed devices to the variant-aware updater before promoting this prerelease.

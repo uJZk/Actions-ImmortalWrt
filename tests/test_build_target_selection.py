@@ -46,12 +46,12 @@ class TargetSelectionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(out['matrix'])['include'], [V2, V4])
         self.assertEqual(out['cache_writer'], V2['variant'])
-        self.assertEqual(out['publish'], 'false')
+        self.assertEqual(out['publish'], 'true')
 
     def test_independent_target_switches_and_cache_writer(self):
         for v2, v4, expected in [('true', 'false', V2), ('false', 'true', V4)]:
             with self.subTest(v2=v2, v4=v4):
-                result, out = self.run_selection(INPUT_GOLDMONT_PLUS=v2, INPUT_TIGERLAKE=v4)
+                result, out = self.run_selection(INPUT_GOLDMONT_PLUS=v2, INPUT_TIGERLAKE=v4, INPUT_RELEASE='false')
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(out['matrix'])['include'], [expected])
                 self.assertEqual(out['cache_writer'], expected['variant'])
@@ -71,11 +71,14 @@ class TargetSelectionTests(unittest.TestCase):
         self.assertEqual(json.loads(out['matrix'])['include'], [V2, V4])
 
     def test_flat_and_nested_dispatch_false_override_defaults(self):
+        result, out = self.run_selection(INPUT_RELEASE='true', PAYLOAD_RELEASE='false')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(out['publish'], 'false')
         result, out = self.run_selection(INPUT_GOLDMONT_PLUS='true', NESTED_GOLDMONT_PLUS='true',
-                                         PAYLOAD_GOLDMONT_PLUS='false', PAYLOAD_TIGERLAKE='true')
+                                         PAYLOAD_GOLDMONT_PLUS='false', PAYLOAD_TIGERLAKE='true', INPUT_RELEASE='false')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(out['matrix'])['include'], [V4])
-        result, out = self.run_selection(INPUT_TIGERLAKE='true', NESTED_TIGERLAKE='false')
+        result, out = self.run_selection(INPUT_TIGERLAKE='true', NESTED_TIGERLAKE='false', INPUT_RELEASE='false')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(out['matrix'])['include'], [V2])
 

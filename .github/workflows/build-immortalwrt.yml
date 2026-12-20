@@ -67,7 +67,7 @@ on:
       release:
         description: 'Upload firmware to release'
         required: false
-        default: false
+        default: true
         type: boolean
       bindir:
         description: 'Upload bin to artifact'
@@ -124,7 +124,7 @@ jobs:
         PAYLOAD_TIGERLAKE: ${{ github.event.client_payload.build_tigerlake }}
         NESTED_TIGERLAKE: ${{ github.event.client_payload.inputs.build_tigerlake }}
       run: |
-        publish="${PAYLOAD_RELEASE:-${RETRY_RELEASE:-${INPUT_RELEASE:-false}}}"
+        publish="${PAYLOAD_RELEASE:-${RETRY_RELEASE:-${INPUT_RELEASE:-true}}}"
         goldmont_plus="${PAYLOAD_GOLDMONT_PLUS:-${NESTED_GOLDMONT_PLUS:-${INPUT_GOLDMONT_PLUS:-true}}}"
         tigerlake="${PAYLOAD_TIGERLAKE:-${NESTED_TIGERLAKE:-${INPUT_TIGERLAKE:-true}}}"
         case "$publish" in true|false) ;; *) echo '::error::release must be true or false'; exit 1 ;; esac
@@ -241,7 +241,7 @@ jobs:
           echo "BUILD_CONFIG=$(san "${PAYLOAD_CONFIG:-${RETRY_CONFIG:-${INPUT_CONFIG:-.config}}}")"
           echo "KERNEL_CONFIG=$(san "${PAYLOAD_KERNEL_CONFIG:-${RETRY_KERNEL_CONFIG:-${INPUT_KERNEL_CONFIG:-config-6.18}}}")"
           echo "ARTIFACT=$(san "${PAYLOAD_ARTIFACT:-${RETRY_ARTIFACT:-${INPUT_ARTIFACT:-true}}}")"
-          echo "DO_RELEASE=$(san "${PAYLOAD_RELEASE:-${RETRY_RELEASE:-${INPUT_RELEASE:-false}}}")"
+          echo "DO_RELEASE=$(san "${PAYLOAD_RELEASE:-${RETRY_RELEASE:-${INPUT_RELEASE:-true}}}")"
           echo "KEEP_BINDIR=$(san "${PAYLOAD_BINDIR:-${RETRY_BINDIR:-${INPUT_BINDIR:-false}}}")"
         } >> "$GITHUB_ENV"
 
@@ -786,6 +786,11 @@ jobs:
     permissions:
       contents: write
     steps:
+    - name: Checkout
+      uses: actions/checkout@main
+      with:
+        persist-credentials: false
+
     - name: Download v2 firmware artifact
       uses: actions/download-artifact@main
       with:
@@ -800,31 +805,7 @@ jobs:
       env:
         BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
         BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
-      run: |
-        mkdir release
-        version="${BUILD_TIME}_${BUILD_NUMBER}"
-        left="firmware/ImmortalWrt_goldmont-plus-x86-64_$version"
-        right="firmware/ImmortalWrt_tigerlake-x86-64_$version"
-        for metadata in feeds.buildinfo version.buildinfo luci-app-podman.commit; do
-          if ! test -s "$left/$metadata" || ! cmp "$left/$metadata" "$right/$metadata"; then
-            echo "::error::$metadata is missing or differs between builds"; exit 1
-          fi
-          cp "$left/$metadata" release/
-        done
-        for variant in goldmont-plus-x86-64 tigerlake-x86-64; do
-          image="immortalwrt-${variant}-combined-efi.img.gz"
-          directory="firmware/ImmortalWrt_${variant}_$version"
-          test -f "$directory/$image" || { echo "::error::missing $image"; exit 1; }
-          (cd "$directory" && sha256sum -c sha256sums)
-          cp "$directory/$image" release/
-          cp "$directory/config.buildinfo" "release/config-${variant}.buildinfo"
-          cp "$directory/build.config" "release/config-${variant}.full"
-          shopt -s nullglob
-          manifests=("$directory/"*.manifest)
-          [ "${#manifests[@]}" -eq 1 ] || { echo "::error::expected one manifest for $variant"; exit 1; }
-          cp "${manifests[0]}" "release/manifest-${variant}.txt"
-        done
-        (cd release && sha256sum immortalwrt-*-combined-efi.img.gz > sha256sums)
+      run: bash scripts/assemble-release.sh
     # Existing deployed updaters select the first EFI image from releases/latest.
     # Keep the combined release a prerelease until every device is migrated.
     - name: Publish migration prerelease
