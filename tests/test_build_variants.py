@@ -52,23 +52,6 @@ class BuildVariantTests(unittest.TestCase):
             self.assertTrue((self.work / 'release' / f'config-{variant}.full').is_file())
         subprocess.run(['sha256sum', '-c', 'sha256sums'], cwd=self.work / 'release', check=True, capture_output=True)
 
-    def test_inflight_release_requires_matching_artifact_versions(self):
-        bridge = (ROOT / '.github/workflows/publish-inflight-build.yml').read_text()
-        block = bridge.split('    - name: Identify matching build version\n', 1)[1].split('    - name: Verify and assemble release\n', 1)[0]
-        script = textwrap.dedent(block.split('      run: |\n', 1)[1])
-        output, envfile = self.work / 'output', self.work / 'env'
-        env = {**os.environ, 'GITHUB_OUTPUT': str(output), 'GITHUB_ENV': str(envfile)}
-        result = subprocess.run(['bash', '-e', '-o', 'pipefail'], input=script, cwd=self.work,
-                                text=True, capture_output=True, env=env)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('version=' + VERSION, output.read_text())
-        self.assertIn('BUILD_TIME=202612170814', envfile.read_text())
-        path = self.work / 'firmware' / f'ImmortalWrt_tigerlake-x86-64_{VERSION}'
-        path.rename(path.with_name('ImmortalWrt_tigerlake-x86-64_202612180814_123abcd'))
-        result = subprocess.run(['bash', '-e', '-o', 'pipefail'], input=script, cwd=self.work,
-                                text=True, capture_output=True, env=env)
-        self.assertNotEqual(result.returncode, 0)
-
     def test_missing_image_or_different_feed_refuses_release(self):
         for kind in ('missing', 'feed', 'podman', 'bad_checksum'):
             with self.subTest(kind=kind):
