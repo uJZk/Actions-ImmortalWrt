@@ -252,6 +252,14 @@ These constraints can fail silently; check them when changing the image or route
   time. Patching the package Makefile decides the same thing in a second place, with nothing
   to catch a drift. The package stays selected only to provide data on first boot.
 
+- **A site-specific dae subscription can depend on trust and cache outside the image.**
+  If its proxy nodes use a self-signed certificate, scope the verified trust anchor to dae;
+  certificate rotation requires independently verifying the replacement and restarting dae.
+  Preserving a customized dae init script across sysupgrade can hide upstream init changes,
+  so compare it with the new package when upgrading. Preserve the subscription configuration,
+  trust material and native subscription cache together; without the cache an unreachable
+  subscription server cannot supply the last successfully fetched nodes after an upgrade.
+
 - **qosify needs `ip-tiny` but does not depend on it.** It shells out to
   `ip link add ... type ifb` to build its ingress device; busybox's `IPLINK` applet is off
   here, and the package's `DEPENDS` names only `tc`. Dropping `CONFIG_PACKAGE_ip-tiny`
